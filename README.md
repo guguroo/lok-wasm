@@ -17,7 +17,7 @@ The original `lok-wasm` README is kept unchanged [below](#upstream-readme-copars
 |---|---|
 | docx → PDF | Works. Compared with Microsoft Word's own PDF output: same page count and fonts, the same gap between Japanese and Latin text, and almost all line breaks (a few differ where a line ends within a fraction of a point of the right margin). |
 | xlsx → PDF | Works (multiple sheets, merged cells, number formats, print ranges, Japanese fonts). |
-| pptx → PDF | **Not supported.** The runtime terminates (`std::terminate`) while importing text shapes. |
+| pptx → PDF | Works. It used to terminate (`std::terminate`) because the 64KB default main stack overflowed during the pptx import; the stack is now 16MB (see below). |
 | ods → PDF | **Not supported.** The cell contents are silently missing from the PDF. |
 
 Only the Calc and Writer import paths matter for the intended use; everything else in LibreOffice is
@@ -34,14 +34,12 @@ lists every change (22 files). In short:
   Calc is also preloaded.
 - `sc/source/filter/oox/workbookfragment.cxx`: on Emscripten, sheets are imported one after another
   (the main runtime thread may not call `Atomics.wait`).
-- `vcl/headless/svpinst.cxx`, `comphelper/source/misc/threadpool.cxx`: on Emscripten, the blocking waits on
-  the main runtime thread are replaced by a short sleep-and-retry loop, and the shared thread pool runs tasks
-  on the calling thread. Both avoid a `std::terminate`.
+- `comphelper/source/misc/threadpool.cxx`: on Emscripten, the shared thread pool runs tasks on the calling thread.
 - `vcl/unx/generic/fontmanager/fontsubst.cxx`: CJK glyph fallback is routed to a designated Japanese font
   (default `BIZ UDPGothic`, overridable by an environment variable) instead of whatever fontconfig picks,
   which produced tofu.
-- `static/CustomTarget_emscripten_fs_image.mk`: Calc's default styles (`share/calc/styles.xml`) are part of the
-  virtual file system.
+- `static/CustomTarget_emscripten_fs_image.mk`: Calc's default styles (`share/calc/styles.xml`) and Impress's
+  `modules/simpress/ui/tabviewbar.ui` are part of the virtual file system.
 - `sw/source/core/text/itrform2.cxx`: the gap between Japanese and Latin text is **25%** of the font height
   (upstream: 20%), which is what Word does; with 20%, line breaks drift in lines with many Latin characters.
 - `desktop/source/app/main_wasm.cxx`: sets `SAL_LOG` and `SC_NO_THREADED_CALCULATION` at start-up.
@@ -50,14 +48,17 @@ lists every change (22 files). In short:
 
 **Build configuration** (not LibreOffice source)
 - `distro-configs/CPWASM-LOKit.conf`: build Calc as well (upstream only builds Writer), `--disable-werror`.
-- `config_host.mk.in`: include Impress/Draw and Canvas modules in the build (used while trying pptx).
+- `config_host.mk.in`: include Impress/Draw and Canvas modules in the build (needed for pptx).
+- `solenv/gbuild/platform/EMSCRIPTEN_INTEL_GCC.mk`: `-s STACK_SIZE=16MB`. Emscripten's 64KB default main stack
+  overflowed while importing pptx and corrupted static data right below it (libc's `crashed_thread_id`), so a
+  later futex wait threw "unwind" into a noexcept destructor. This also becomes the default pthread stack size.
 - `scripts/build`: force a relink on every build. gbuild can miss a change to the virtual file system and
   produce a *new data + old loader* combination that does not start.
 - `in-docker`: run the arguments in the container (upstream ignores them and always starts a shell).
 - Compile fixes: no-op `setAuthor()` overrides in `sc/inc/docuno.hxx` and `optuno.hxx`, `(void)` casts for
   two unused variables in `sc/`.
 
-**Leftovers from the pptx attempt** (harmless for docx/xlsx, pptx still does not work):
+**Small changes for Impress on Emscripten** (made while chasing the pptx crash; kept as they are):
 `sd/source/ui/annotations/annotationwindow.cxx`, `sd/source/ui/inc/unomodel.hxx`, `sd/source/ui/view/drviewsk.cxx`,
 `starmath/source/edit.cxx`, `sfx2/source/view/frmload.cxx`.
 
