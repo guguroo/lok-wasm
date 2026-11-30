@@ -26,6 +26,13 @@ gb_EMSCRIPTEN_LDFLAGS := $(gb_EMSCRIPTEN_CPPFLAGS)
 # Initial memory size and worker thread pool
 gb_EMSCRIPTEN_LDFLAGS += -s INITIAL_MEMORY=2GB
 
+# LOWA: Emscripten の既定のスタック (STACK_SIZE=64KB) は LibreOffice には小さすぎる。
+# pptx の取り込み (oox -> svx/editeng) でメインスレッドのスタックがあふれ、スタックの下にある
+# 静的データ (libc の crashed_thread_id など) を壊していた。壊れたフラグのせいで待機のたびに
+# "unwind" が投げられ、noexcept のデストラクタ (~SvxTextEditSource) で std::terminate になる。
+# Qt の wasm 構成 (ZetaOffice) は Qt 側でスタックを数 MB にしているので、この問題が出ない。
+gb_EMSCRIPTEN_LDFLAGS += -s STACK_SIZE=16MB
+
 # To keep the link time (and memory) down, prevent all rewriting options from wasm-emscripten-finalize
 # See emscripten.py, finalize_wasm, modify_wasm = True
 # So we need WASM_BIGINT=1 and ASSERTIONS=1 (2 implies STACK_OVERFLOW_CHECK)
