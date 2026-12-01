@@ -263,6 +263,7 @@ struct LowaTextPatternEmit
     tools::Rectangle m_aRect; // as PDFPage::convertRect makes it
     sal_Int32 m_nPage = 0;
     sal_Int32 m_nImageObject = 0; // Picture: the image XObject
+    Color m_aMarker; // the marker color of the text
 };
 
 // for transparency group XObjects
@@ -792,7 +793,8 @@ private:
     std::vector< LowaTextPatternEmit >  m_aLowaTextPatterns;
     // LOWA: the boxes of all text portions (page, rectangle as PDFPage::convertRect makes it),
     // to find the line a painted portion is on
-    std::vector< std::pair< sal_Int32, tools::Rectangle > > m_aLowaTextBoxes;
+    struct LowaTextBox { sal_Int32 m_nPage; tools::Rectangle m_aRect; Color m_aColor; };
+    std::vector< LowaTextBox > m_aLowaTextBoxes;
     std::vector< TransparencyEmit >     m_aTransparentObjects;
     /*  contains all font subsets in use */
     std::map<const vcl::font::PhysicalFontFace*, FontSubset> m_aSubsets;

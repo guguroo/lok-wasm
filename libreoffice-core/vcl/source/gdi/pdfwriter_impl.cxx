@@ -2229,6 +2229,7 @@ void PDFWriterImpl::appendLowaTextFill(const vcl::lowa::TextPaintFill& rFill,
     rEmit.m_aRect = rLogicRect;
     m_aPages.back().convertRect(rEmit.m_aRect);
     rEmit.m_nPage = sal_Int32(m_aPages.size()) - 1;
+    rEmit.m_aMarker = m_aCurrentPDFState.m_aFont.GetColor();
     if (rFill.meKind == Kind::Picture)
     {
         // without its alpha mask: an image with an SMask inside a tiling pattern did not show
@@ -2256,16 +2257,21 @@ bool PDFWriterImpl::emitLowaTextPatterns()
         const double fY1 = std::max(rEmit.m_aRect.Top(), rEmit.m_aRect.Bottom());
         if (rEmit.m_aFill.meKind == Kind::Gradient || rEmit.m_aFill.meKind == Kind::Picture)
         {
-            // only boxes that join up (gaps up to a line height), so text elsewhere at the
-            // same height, e.g. in another shape, is not taken in
+            // only boxes of the same paint that join up (gaps up to a line height), so text
+            // elsewhere at the same height, e.g. in another shape, is not taken in
             const double fGap = fY1 - fY0;
+            const vcl::lowa::TextPaint* pPaint = vcl::lowa::findTextPaint(rEmit.m_aMarker);
+            const bool bWholeLine = pPaint && pPaint->mbWholeLine;
             bool bGrown = true;
             while (bGrown)
             {
                 bGrown = false;
-                for (const auto& [nPage, rBox] : m_aLowaTextBoxes)
+                for (const auto& [nPage, rBox, aBoxColor] : m_aLowaTextBoxes)
                 {
-                    if (nPage != rEmit.m_nPage)
+                    // Word: only the same run (same paint), the gradient spans the run's part
+                    // of the line; PowerPoint and Excel: the whole line
+                    if (nPage != rEmit.m_nPage
+                        || (!bWholeLine && aBoxColor.GetRGBColor() != rEmit.m_aMarker.GetRGBColor()))
                         continue;
                     const double fB0 = std::min(rBox.Top(), rBox.Bottom());
                     const double fB1 = std::max(rBox.Top(), rBox.Bottom());
@@ -7097,7 +7103,7 @@ void PDFWriterImpl::drawLayout( SalLayout& rLayout, const OUString& rText, bool 
         aBox.AdjustTop(-aBoxMetric.GetAscent());
         aBox.setHeight(aBoxMetric.GetAscent() + aBoxMetric.GetDescent());
         m_aPages.back().convertRect(aBox);
-        m_aLowaTextBoxes.emplace_back(sal_Int32(m_aPages.size()) - 1, aBox);
+        m_aLowaTextBoxes.push_back({ sal_Int32(m_aPages.size()) - 1, aBox, m_aCurrentPDFState.m_aFont.GetColor() });
     }
     const vcl::lowa::TextPaint* pLowaPaint
         = m_aCurrentPDFState.m_aFont.IsOutline()

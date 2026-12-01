@@ -51,6 +51,9 @@ struct TextPaint
     bool mbOutline = false;
     double mfOutlineWidth = 0.0; // points
     TextPaintFill maOutline; // Solid or Gradient
+    /// Gradients and pictures span the whole line (PowerPoint, Excel) instead of the run's part
+    /// of the line (Word)
+    bool mbWholeLine = false;
     bool operator==(const TextPaint&) const = default;
 };
 

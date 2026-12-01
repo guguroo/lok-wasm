@@ -251,6 +251,8 @@ void TextCharacterProperties::pushToPropMap( PropertyMap& rPropMap, const XmlFil
             }
             if (bPaint)
             {
+                // PowerPoint and Excel span a gradient over the whole line
+                aPaint.mbWholeLine = true;
                 rPropMap.setProperty(PROP_CharColor, vcl::lowa::registerTextPaint(aPaint, aPreferred));
                 rPropMap.setProperty(PROP_CharContoured, false);
                 rPropMap.setProperty(PROP_CharTransparence, sal_Int16(0));
