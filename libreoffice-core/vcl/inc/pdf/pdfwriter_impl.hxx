@@ -918,6 +918,8 @@ private:
     bool emitTilings();
     /* LOWA: writes the patterns of text painted with vcl::lowa::TextPaint */
     bool emitLowaTextPatterns();
+    /* LOWA: draws the glow, shadow and reflection of painted text under it */
+    void drawLowaTextEffects(SalLayout& rLayout, const vcl::lowa::TextPaint& rPaint);
     /* LOWA: appends the color or the pattern of rFill (stroking or not) for text in rLogicRect */
     void appendLowaTextFill(const vcl::lowa::TextPaintFill& rFill, const tools::Rectangle& rLogicRect,
                             bool bStroke, OStringBuffer& rBuffer);

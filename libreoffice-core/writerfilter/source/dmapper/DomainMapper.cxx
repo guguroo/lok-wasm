@@ -3573,7 +3573,9 @@ void DomainMapper::sprmWithProps( Sprm& rSprm, const PropertyMapPtr& rContext )
                 // LOWA: a gradient or no fill (w14:textFill) and an outline (w14:textOutline) are
                 // painted by the PDF export (vcl/lowatextpaint.hxx): give the text its marker color.
                 // w14:textOutline comes before w14:textFill, so the other one may be there already
-                if (nSprmId == NS_ooxml::LN_textFill_textFill || nSprmId == NS_ooxml::LN_textOutline_textOutline)
+                if (nSprmId == NS_ooxml::LN_textFill_textFill || nSprmId == NS_ooxml::LN_textOutline_textOutline
+                    || nSprmId == NS_ooxml::LN_glow_glow || nSprmId == NS_ooxml::LN_shadow_shadow
+                    || nSprmId == NS_ooxml::LN_reflection_reflection)
                 {
                     auto lclEffect = [&](PropertyIds eId) {
                         uno::Sequence<beans::PropertyValue> aSeq;
@@ -3610,8 +3612,48 @@ void DomainMapper::sprmWithProps( Sprm& rSprm, const PropertyMapPtr& rContext )
                             aPaint.maOutline = aLine;
                         }
                     }
+                    // the effects (drawn with layered shapes by the PDF export)
+                    auto lclAlpha = [&](const uno::Sequence<beans::PropertyValue>& rColorParent) {
+                        const auto aAlpha = lcl_lowaChild(lcl_lowaChild(rColorParent, u"srgbClr"), u"alpha");
+                        sal_Int32 nVal = 100000;
+                        lcl_lowaAttribute(aAlpha, u"val") >>= nVal;
+                        return std::clamp(nVal / 100000.0, 0.0, 1.0);
+                    };
+                    auto lclInt = [&](const uno::Sequence<beans::PropertyValue>& rSeq, std::u16string_view aName, sal_Int32 nDefault) {
+                        sal_Int32 n = nDefault;
+                        lcl_lowaAttribute(rSeq, aName) >>= n;
+                        return n;
+                    };
+                    const auto aGlow = lclEffect(PROP_CHAR_GLOW_TEXT_EFFECT);
+                    if (aGlow.hasElements() && lcl_lowaColor(aGlow, aPaint.maEffects.maGlowColor))
+                    {
+                        aPaint.maEffects.mfGlowRadius = lclInt(aGlow, u"rad", 0) / 12700.0;
+                        aPaint.maEffects.mfGlowAlpha = lclAlpha(aGlow);
+                    }
+                    const auto aShadowFx = lclEffect(PROP_CHAR_SHADOW_TEXT_EFFECT);
+                    if (aShadowFx.hasElements() && lcl_lowaColor(aShadowFx, aPaint.maEffects.maShadowColor))
+                    {
+                        aPaint.maEffects.mbShadow = true;
+                        aPaint.maEffects.mfShadowBlur = lclInt(aShadowFx, u"blurRad", 0) / 12700.0;
+                        aPaint.maEffects.mfShadowDist = lclInt(aShadowFx, u"dist", 0) / 12700.0;
+                        aPaint.maEffects.mfShadowDir = lclInt(aShadowFx, u"dir", 0) / 60000.0;
+                        aPaint.maEffects.mfShadowAlpha = lclAlpha(aShadowFx);
+                        // drawn by the PDF export, so no character shadow too
+                        rContext->Insert(PROP_CHAR_SHADOWED, uno::Any(false));
+                    }
+                    const auto aRefl = lclEffect(PROP_CHAR_REFLECTION_TEXT_EFFECT);
+                    if (aRefl.hasElements())
+                    {
+                        aPaint.maEffects.mbReflection = true;
+                        aPaint.maEffects.mfReflStartAlpha = lclInt(aRefl, u"stA", 100000) / 100000.0;
+                        aPaint.maEffects.mfReflEndAlpha = lclInt(aRefl, u"endA", 0) / 100000.0;
+                        aPaint.maEffects.mfReflEndPos = lclInt(aRefl, u"endPos", 100000) / 100000.0;
+                        aPaint.maEffects.mfReflDist = lclInt(aRefl, u"dist", 0) / 12700.0;
+                    }
+                    const bool bEffects = aPaint.maEffects.mfGlowRadius > 0.0 || aPaint.maEffects.mbShadow
+                                          || aPaint.maEffects.mbReflection;
                     const bool bNeeded = bOk
-                                         && (aPaint.mbOutline
+                                         && (aPaint.mbOutline || bEffects
                                              || aPaint.maFill.meKind != vcl::lowa::TextPaintFill::Kind::Solid);
                     if (bNeeded)
                     {
@@ -3631,7 +3673,13 @@ void DomainMapper::sprmWithProps( Sprm& rSprm, const PropertyMapPtr& rContext )
                 // LOWA: show a w14:shadow as LibreOffice's character shadow (an offset grey
                 // shadow without blur), instead of dropping it
                 if (nSprmId == NS_ooxml::LN_shadow_shadow)
-                    rContext->Insert(PROP_CHAR_SHADOWED, uno::Any(true));
+                {
+                    uno::Sequence<beans::PropertyValue> aShadowSeq;
+                    aGrabBag.Value >>= aShadowSeq;
+                    ::Color aShadowColor;
+                    if (!lcl_lowaColor(aShadowSeq, aShadowColor))
+                        rContext->Insert(PROP_CHAR_SHADOWED, uno::Any(true));
+                }
             }
             else if (nSprmId == NS_ooxml::LN_cntxtAlts_cntxtAlts)
             {

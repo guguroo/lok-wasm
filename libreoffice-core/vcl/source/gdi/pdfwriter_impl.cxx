@@ -17,6 +17,8 @@
  *   the License at http://www.apache.org/licenses/LICENSE-2.0 .
  */
 
+#include <basegfx/polygon/b2dpolygonclipper.hxx>
+#include <basegfx/matrix/b2dhommatrixtools.hxx>
 #include <sal/config.h>
 #include <config_crypto.h>
 
@@ -2241,6 +2243,99 @@ void PDFWriterImpl::appendLowaTextFill(const vcl::lowa::TextPaintFill& rFill,
     rBuffer.append(bStroke ? "/Pattern CS /" : "/Pattern cs /");
     rBuffer.append(aName);
     rBuffer.append(bStroke ? " SCN\n" : " scn\n");
+}
+
+void PDFWriterImpl::drawLowaTextEffects(SalLayout& rLayout, const vcl::lowa::TextPaint& rPaint)
+{
+    const vcl::lowa::TextPaintEffects& rFx = rPaint.maEffects;
+    if (rFx.mfGlowRadius <= 0.0 && !rFx.mbShadow && !rFx.mbReflection)
+        return;
+    // the outlines of the glyphs, in logic coordinates
+    basegfx::B2DPolyPolygonVector aGlyphs;
+    if (!rLayout.GetOutline(aGlyphs))
+        return;
+    basegfx::B2DPolyPolygon aText;
+    for (const auto& rGlyph : aGlyphs)
+        aText.append(rGlyph);
+    if (!aText.count())
+        return;
+    aText.transform(GetInverseViewTransformation());
+    const basegfx::B2DRange aRange(aText.getB2DRange());
+    // points -> logic units
+    const double fPt = std::abs(OutputDevice::LogicToLogic(Point(1000, 0), MapMode(MapUnit::MapPoint), GetMapMode()).X()) / 1000.0;
+
+    // one soft layer stack: the shape filled, then strokes of growing width, each faint, so the
+    // overlaps add up to the opacity in the middle and fade out to the radius
+    auto lclSoft = [&](const basegfx::B2DPolyPolygon& rShape, const Color& rColor, double fAlpha, double fRadius) {
+        constexpr int nLayers = 6;
+        basegfx::B2DRange aBox(rShape.getB2DRange());
+        aBox.grow(fRadius + 1.0);
+        const tools::Rectangle aBound(Point(basegfx::fround(aBox.getMinX()), basegfx::fround(aBox.getMinY())),
+                                      Point(basegfx::fround(aBox.getMaxX()), basegfx::fround(aBox.getMaxY())));
+        const double fLayer = 1.0 - std::pow(1.0 - std::clamp(fAlpha, 0.0, 1.0), 1.0 / nLayers);
+        for (int i = nLayers; i >= 1; --i)
+        {
+            const double fWidth = fRadius <= 0.0 ? 0.0 : 2.0 * fRadius * i / nLayers;
+            beginTransparencyGroup();
+            push(PushFlags::LINECOLOR | PushFlags::FILLCOLOR);
+            setLineColor(COL_TRANSPARENT);
+            setFillColor(rColor);
+            drawPolyPolygon(tools::PolyPolygon(rShape));
+            if (fWidth > 0.0)
+            {
+                setLineColor(rColor);
+                LineInfo aLine(LineStyle::Solid, basegfx::fround(fWidth));
+                aLine.SetLineJoin(basegfx::B2DLineJoin::Round);
+                for (const auto& rPoly : rShape)
+                    drawPolyLine(tools::Polygon(rPoly), aLine);
+            }
+            pop();
+            endTransparencyGroup(aBound, sal_uInt32(std::lround((1.0 - fLayer) * 100.0)));
+        }
+    };
+
+    if (rFx.mbShadow)
+    {
+        const double fRad = basegfx::deg2rad(rFx.mfShadowDir);
+        basegfx::B2DPolyPolygon aShadow(aText);
+        aShadow.transform(basegfx::utils::createTranslateB2DHomMatrix(
+            rFx.mfShadowDist * fPt * std::cos(fRad), rFx.mfShadowDist * fPt * std::sin(fRad)));
+        lclSoft(aShadow, rFx.maShadowColor, rFx.mfShadowAlpha, rFx.mfShadowBlur * fPt / 2.0);
+    }
+    if (rFx.mfGlowRadius > 0.0)
+        lclSoft(aText, rFx.maGlowColor, rFx.mfGlowAlpha, rFx.mfGlowRadius * fPt);
+    if (rFx.mbReflection)
+    {
+        // mirrored around the bottom of the letters, in bands that fade out to endPos
+        const double fAxis = aRange.getMaxY() + rFx.mfReflDist * fPt / 2.0;
+        basegfx::B2DPolyPolygon aMirror(aText);
+        basegfx::B2DHomMatrix aMatrix;
+        aMatrix.translate(0.0, -fAxis);
+        aMatrix.scale(1.0, -1.0);
+        aMatrix.translate(0.0, fAxis);
+        aMirror.transform(aMatrix);
+        const double fTop = fAxis, fHeight = aRange.getHeight() * std::clamp(rFx.mfReflEndPos, 0.05, 1.0);
+        const Color aColor = rPaint.maFill.meKind == vcl::lowa::TextPaintFill::Kind::Gradient
+                                 ? rPaint.maFill.maStops.front().second
+                                 : rPaint.maFill.maColor;
+        constexpr int nBands = 8;
+        push(PushFlags::LINECOLOR | PushFlags::FILLCOLOR);
+        setLineColor(COL_TRANSPARENT);
+        setFillColor(aColor);
+        for (int i = 0; i < nBands; ++i)
+        {
+            const basegfx::B2DRange aBand(aRange.getMinX() - 1.0, fTop + fHeight * i / nBands,
+                                          aRange.getMaxX() + 1.0, fTop + fHeight * (i + 1) / nBands);
+            const basegfx::B2DPolyPolygon aPart(basegfx::utils::clipPolyPolygonOnRange(aMirror, aBand, true, false));
+            if (!aPart.count())
+                continue;
+            const double f = (i + 0.5) / nBands;
+            const double fAlpha = rFx.mfReflStartAlpha + (rFx.mfReflEndAlpha - rFx.mfReflStartAlpha) * f;
+            drawTransparent(tools::PolyPolygon(aPart),
+                            sal_uInt32(std::clamp<long>(std::lround((1.0 - fAlpha) * 100.0), 0, 100)));
+        }
+        pop();
+    }
 }
 
 bool PDFWriterImpl::emitLowaTextPatterns()
@@ -7109,6 +7204,8 @@ void PDFWriterImpl::drawLayout( SalLayout& rLayout, const OUString& rText, bool 
         = m_aCurrentPDFState.m_aFont.IsOutline()
               ? nullptr
               : vcl::lowa::findTextPaint(m_aCurrentPDFState.m_aFont.GetColor());
+    if (pLowaPaint)
+        drawLowaTextEffects(rLayout, *pLowaPaint);
     if (pLowaPaint)
     {
         // the box of the portion, as for the text fill color below

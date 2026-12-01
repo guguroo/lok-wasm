@@ -45,6 +45,21 @@ struct TextPaintFill
     bool operator==(const TextPaintFill&) const = default;
 };
 
+/// Effects drawn around painted text (docx w14 effects), approximated with layered shapes
+struct TextPaintEffects
+{
+    double mfGlowRadius = 0.0; // points; 0 = no glow
+    Color maGlowColor;
+    double mfGlowAlpha = 1.0; // opacity 0..1
+    bool mbShadow = false;
+    double mfShadowBlur = 0.0, mfShadowDist = 0.0, mfShadowDir = 0.0; // points, points, degrees
+    Color maShadowColor;
+    double mfShadowAlpha = 1.0;
+    bool mbReflection = false;
+    double mfReflStartAlpha = 0.5, mfReflEndAlpha = 0.0, mfReflEndPos = 1.0, mfReflDist = 0.0; // dist in points
+    bool operator==(const TextPaintEffects&) const = default;
+};
+
 struct TextPaint
 {
     TextPaintFill maFill;
@@ -54,6 +69,7 @@ struct TextPaint
     /// Gradients and pictures span the whole line (PowerPoint, Excel) instead of the run's part
     /// of the line (Word)
     bool mbWholeLine = false;
+    TextPaintEffects maEffects;
     bool operator==(const TextPaint&) const = default;
 };
 
