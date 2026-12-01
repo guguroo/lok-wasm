@@ -127,8 +127,16 @@ ContextHandlerRef TextCharacterPropertiesContext::onCreateContext( sal_Int32 aEl
             return FillPropertiesContext::createFillContext(*this, aElementToken, rAttribs, mrTextCharacterProperties.maFillProperties, nullptr);
         // EG_EffectProperties
         case A_TOKEN( effectDag ):  // CT_EffectContainer 5.1.10.25
-        case A_TOKEN( effectLst ):  // CT_EffectList 5.1.10.26
         break;
+        // LOWA: 効果の一覧のうち、外側の影だけを読む。一覧があって影が無ければ「影なし」
+        case A_TOKEN( effectLst ):  // CT_EffectList 5.1.10.26
+            mrTextCharacterProperties.moShadow = false;
+            return this;
+        case A_TOKEN( outerShdw ):
+        case A_TOKEN( prstShdw ):
+            if (getCurrentElement() == A_TOKEN( effectLst ))
+                mrTextCharacterProperties.moShadow = true;
+            return nullptr;
         case A_TOKEN( highlight ):  // CT_Color
             return new ColorContext(*this, mrTextCharacterProperties.maHighlightColor);
         case W_TOKEN( highlight ):

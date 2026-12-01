@@ -58,6 +58,8 @@ struct TextCharacterProperties
     std::optional< bool >    moItalic;
     std::optional< bool >    moUnderlineLineFollowText;
     std::optional< bool >    moUnderlineFillFollowText;
+    /// LOWA: 文字の外側の影（a:effectLst の outerShdw・prstShdw）。空の effectLst は「影なし」
+    std::optional< bool >    moShadow;
     std::optional<LineProperties> moTextOutlineProperties;
 
     FillProperties      maFillProperties;

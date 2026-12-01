@@ -67,6 +67,7 @@ void TextCharacterProperties::assignUsed( const TextCharacterProperties& rSource
     assignIfUsed( moItalic, rSourceProps.moItalic );
     assignIfUsed( moUnderlineLineFollowText, rSourceProps.moUnderlineLineFollowText );
     assignIfUsed( moUnderlineFillFollowText, rSourceProps.moUnderlineFillFollowText );
+    assignIfUsed( moShadow, rSourceProps.moShadow );
     assignIfUsed( moTextOutlineProperties, rSourceProps.moTextOutlineProperties);
 
     maTextEffectsProperties = rSourceProps.maTextEffectsProperties;
@@ -208,6 +209,10 @@ void TextCharacterProperties::pushToPropMap( PropertyMap& rPropMap, const XmlFil
     rPropMap.setProperty( PROP_CharPosture, eSlant);
     rPropMap.setProperty( PROP_CharPostureAsian, eSlant);
     rPropMap.setProperty( PROP_CharPostureComplex, eSlant);
+
+    // LOWA: 文字の外側の影は、LibreOffice の文字の影（右下にずらした灰色の影。ぼかし・色・距離は持てない）にする
+    if (moShadow.has_value())
+        rPropMap.setProperty( PROP_CharShadowed, moShadow.value());
 
     bool bUnderlineFillFollowText = moUnderlineFillFollowText.value_or( false );
     if( moUnderline.has_value() && maUnderlineColor.isUsed() && !bUnderlineFillFollowText )
