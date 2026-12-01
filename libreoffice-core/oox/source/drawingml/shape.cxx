@@ -1824,6 +1824,26 @@ Reference< XShape > const & Shape::createAndInsert(
                 }
             }
 
+            // LOWA: text soft edge (the first run of the shape's text that has one)
+            if (mpTextBody && aServiceName == "com.sun.star.drawing.CustomShape")
+            {
+                bool bSoftEdgeDone(false);
+                for (const auto& pPara : mpTextBody->getParagraphs())
+                {
+                    for (const auto& pRun : pPara->getRuns())
+                    {
+                        const TextCharacterProperties& rRunProps = pRun->getTextCharacterProperties();
+                        if (!rRunProps.moSoftEdgeRad.has_value() || !rRunProps.moSoftEdgeRad.value())
+                            continue;
+                        putPropertyToGrabBag(u"LowaTextSoftEdge"_ustr, uno::Any(rRunProps.moSoftEdgeRad.value()));
+                        bSoftEdgeDone = true;
+                        break;
+                    }
+                    if (bSoftEdgeDone)
+                        break;
+                }
+            }
+
             // LOWA: skewed shadow (see above)
             if (bLowaSkewShadow)
                 putPropertyToGrabBag(u"LowaSkewShadow"_ustr, uno::Any(true));

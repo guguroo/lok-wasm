@@ -137,6 +137,11 @@ ContextHandlerRef TextCharacterPropertiesContext::onCreateContext( sal_Int32 aEl
             if (getCurrentElement() == A_TOKEN( effectLst ))
                 mrTextCharacterProperties.moShadow = true;
             return nullptr;
+        // LOWA: 文字のソフトエッジ（半径）
+        case A_TOKEN( softEdge ):
+            if (getCurrentElement() == A_TOKEN( effectLst ))
+                mrTextCharacterProperties.moSoftEdgeRad = rAttribs.getInteger( XML_rad, 0 );
+            return nullptr;
         // LOWA: 文字の光彩（半径と色）
         case A_TOKEN( glow ):
             if (getCurrentElement() != A_TOKEN( effectLst ))

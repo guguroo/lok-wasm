@@ -27,6 +27,7 @@
 #include <vcl/canvastools.hxx>
 #include <sdr/primitive2d/sdrdecompositiontools.hxx>
 #include <drawinglayer/primitive2d/glowprimitive2d.hxx>
+#include <drawinglayer/primitive2d/softedgeprimitive2d.hxx>
 #include <drawinglayer/attribute/sdrlineattribute.hxx>
 #include <basegfx/polygon/b2dpolygontools.hxx>
 #include <com/sun/star/beans/PropertyValue.hpp>
@@ -226,10 +227,30 @@ namespace sdr::contact
                     /*fShearX=*/0, /*fRotate=*/0,
                     aObjectRange.getMinX(), aObjectRange.getMinY()));
 
+                // LOWA: text soft edge from the grab bag (LowaTextSoftEdge): the shape is made
+                // without its text and the text is added with a SoftEdgePrimitive2D
+                sal_Int32 nTextSoftEdgeEmu(0);
+                if (bHasText)
+                {
+                    css::uno::Any aGrabBag;
+                    GetCustomShapeObj().GetGrabBagItem(aGrabBag);
+                    css::uno::Sequence<css::beans::PropertyValue> aProps;
+                    if (aGrabBag >>= aProps)
+                        for (const auto& rProp : aProps)
+                            if (rProp.Name == "LowaTextSoftEdge")
+                                rProp.Value >>= nTextSoftEdgeEmu;
+                }
+                const drawinglayer::attribute::SdrEffectsTextAttribute aShapeAttribute(
+                    nTextSoftEdgeEmu > 0
+                        ? drawinglayer::attribute::SdrEffectsTextAttribute(
+                              aAttribute.getShadow(), drawinglayer::attribute::SdrTextAttribute(),
+                              aAttribute.getGlow(), aAttribute.getSoftEdgeRadius())
+                        : aAttribute);
+
                 // create primitive
                 const drawinglayer::primitive2d::Primitive2DReference xReference(
                     new drawinglayer::primitive2d::SdrCustomShapePrimitive2D(
-                        aAttribute,
+                        aShapeAttribute,
                         std::move(xGroup),
                         aTextBoxMatrix,
                         bWordWrap,
@@ -273,6 +294,22 @@ namespace sdr::contact
                                     aGlowColor, fRadius, std::move(aText))),
                             xReference };
                     }
+                }
+
+                if (nTextSoftEdgeEmu > 0)
+                {
+                    // 0.4 of the radius: LibreOffice's soft edge erodes by the whole radius, which
+                    // removes the strokes of letters; Office keeps thin, faded strokes
+                    const double fRadius(nTextSoftEdgeEmu * 0.4
+                        / (GetCustomShapeObj().getSdrModelFromSdrObject().GetScaleUnit() == MapUnit::MapTwip
+                               ? 635.0 : 360.0));
+                    drawinglayer::primitive2d::Primitive2DContainer aText{
+                        drawinglayer::primitive2d::createTextPrimitive(
+                            basegfx::B2DPolyPolygon(basegfx::utils::createUnitPolygon()),
+                            aTextBoxMatrix, aAttribute.getText(),
+                            drawinglayer::attribute::SdrLineAttribute(), false, bWordWrap) };
+                    aWithTextGlow.push_back(drawinglayer::primitive2d::Primitive2DReference(
+                        new drawinglayer::primitive2d::SoftEdgePrimitive2D(fRadius, std::move(aText))));
                 }
 
                 // LOWA: DrawingML inner shadow and reflection

@@ -70,6 +70,7 @@ void TextCharacterProperties::assignUsed( const TextCharacterProperties& rSource
     assignIfUsed( moShadow, rSourceProps.moShadow );
     assignIfUsed( moGlowRad, rSourceProps.moGlowRad );
     maGlowColor.assignIfUsed( rSourceProps.maGlowColor );
+    assignIfUsed( moSoftEdgeRad, rSourceProps.moSoftEdgeRad );
     assignIfUsed( moTextOutlineProperties, rSourceProps.moTextOutlineProperties);
 
     maTextEffectsProperties = rSourceProps.maTextEffectsProperties;
