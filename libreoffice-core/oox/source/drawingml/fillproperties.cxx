@@ -48,6 +48,7 @@
 #include <oox/drawingml/drawingmltypes.hxx>
 #include <oox/drawingml/shapepropertymap.hxx>
 #include <drawingml/hatchmap.hxx>
+#include <drawingml/presetpatterns.hxx>
 #include <oox/token/namespaces.hxx>
 #include <oox/token/properties.hxx>
 #include <oox/token/tokens.hxx>
@@ -444,6 +445,49 @@ Reference< XGraphic > lclCreatePathGradientGraphic(const GradientFillProperties&
     }
     const BitmapEx aBitmap(vcl::bitmap::CreateFromData(std::move(aRaw)));
     return Graphic(aBitmap).GetXGraphic();
+}
+
+
+/** LOWA: 既定のパターン（a:prstPatt）を、Office と同じ 8x8 の模様のビットマップにする。
+
+    LibreOffice はパターンをハッチング（平行線）に置き換えるので、点・市松・れんが・波などの模様が
+    斜線や格子になってしまう。模様の表（presetpatterns.hxx）は GDI+ の HatchStyle から作ったもの。
+    PDF で拡大されてもぼやけないように、1 マスを 8x8 ピクセルにして描く。
+    @param nForeAlpha, nBackAlpha  前景色・背景色の不透明度（255 で不透明）
+    @return 表に無いパターンなら空
+*/
+Reference< XGraphic > lclCreatePresetPatternGraphic(sal_Int32 nToken, ::Color aFore, sal_uInt8 nForeAlpha,
+                                                    ::Color aBack, sal_uInt8 nBackAlpha)
+{
+    const PresetPattern* pPattern = nullptr;
+    for (const auto& rCandidate : aPresetPatterns)
+    {
+        if (rCandidate.nToken == nToken)
+        {
+            pPattern = &rCandidate;
+            break;
+        }
+    }
+    if (!pPattern)
+        return nullptr;
+
+    constexpr tools::Long nScale = 8;
+    vcl::bitmap::RawBitmap aRaw(::Size(8 * nScale, 8 * nScale), 32);
+    const ::Color aForePix(ColorAlpha, nForeAlpha, aFore.GetRed(), aFore.GetGreen(), aFore.GetBlue());
+    const ::Color aBackPix(ColorAlpha, nBackAlpha, aBack.GetRed(), aBack.GetGreen(), aBack.GetBlue());
+    for (tools::Long y = 0; y < 8 * nScale; ++y)
+        for (tools::Long x = 0; x < 8 * nScale; ++x)
+            aRaw.SetPixel(y, x, pPattern->aBits[(y / nScale) * 8 + x / nScale] ? aForePix : aBackPix);
+    const BitmapEx aBitmap(vcl::bitmap::CreateFromData(std::move(aRaw)));
+    return Graphic(aBitmap).GetXGraphic();
+}
+
+/** LOWA: oox の色の透明度（0..100）を、ビットマップの不透明度（0..255）にする */
+sal_uInt8 lclOpacityOf(const Color& rColor)
+{
+    if (!rColor.isUsed() || !rColor.hasTransparency())
+        return 255;
+    return static_cast<sal_uInt8>(std::clamp<sal_Int32>(std::lround(255.0 * (100 - rColor.getTransparency()) / 100.0), 0, 255));
 }
 
 } // namespace
@@ -877,6 +921,34 @@ void FillProperties::pushToPropMap(ShapePropertyMap& rPropMap, const GraphicHelp
 
         case XML_pattFill:
         {
+            // LOWA: 既定のパターンは、Office と同じ模様のビットマップを並べて塗る（lclCreatePresetPatternGraphic を参照）。
+            // 1 マスの大きさは Office と同じ 96 dpi の 8 ピクセル（1/12 インチ = 2.12 mm）
+            if (maPatternProps.moPattPreset.has_value() && rPropMap.supportsProperty(ShapeProperty::FillBitmap))
+            {
+                const Color& rFore = maPatternProps.maPattFgColor;
+                const Color& rBack = maPatternProps.maPattBgColor;
+                Reference< XGraphic > xGraphic = lclCreatePresetPatternGraphic(
+                    maPatternProps.moPattPreset.value(),
+                    rFore.isUsed() ? rFore.getColor(rGraphicHelper, nPhClr) : COL_BLACK, lclOpacityOf(rFore),
+                    rBack.isUsed() ? rBack.getColor(rGraphicHelper, nPhClr) : COL_WHITE, lclOpacityOf(rBack));
+                if (xGraphic.is())
+                {
+                    bool bSet = false;
+                    if (rPropMap.supportsProperty(ShapeProperty::FillBitmapName))
+                        bSet = rPropMap.setProperty(ShapeProperty::FillBitmapName, xGraphic);
+                    if (!bSet)
+                        bSet = rPropMap.setProperty(ShapeProperty::FillBitmap, xGraphic);
+                    if (bSet)
+                    {
+                        constexpr sal_Int32 nTileSize = 212; // 1/100 mm
+                        rPropMap.setProperty(ShapeProperty::FillBitmapMode, BitmapMode_REPEAT);
+                        rPropMap.setProperty(ShapeProperty::FillBitmapSizeX, nTileSize);
+                        rPropMap.setProperty(ShapeProperty::FillBitmapSizeY, nTileSize);
+                        eFillStyle = FillStyle_BITMAP;
+                        break;
+                    }
+                }
+            }
             if( rPropMap.supportsProperty( ShapeProperty::FillHatch ) )
             {
                 Color aColor( maPatternProps.maPattFgColor );
