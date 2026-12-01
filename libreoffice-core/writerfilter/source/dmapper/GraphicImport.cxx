@@ -828,6 +828,21 @@ void GraphicImport::lcl_attribute(Id nName, Value& rValue)
                                 || rProp.Name == "ArtisticEffectProperties";
                         });
 
+                        // LOWA: a glow is not in the grab bag (oox sets it as a shape property),
+                        // and a Writer graphic cannot glow: keep a glowing picture a shape too
+                        if (!bContainsEffects)
+                        {
+                            sal_Int32 nGlowRadius = 0;
+                            try
+                            {
+                                xShapeProps->getPropertyValue(u"GlowEffectRadius"_ustr) >>= nGlowRadius;
+                            }
+                            catch (const beans::UnknownPropertyException&)
+                            {
+                            }
+                            bContainsEffects = nGlowRadius > 0;
+                        }
+
                         xShapeProps->getPropertyValue("Shadow") >>= m_pImpl->m_bShadow;
                         if (m_pImpl->m_bShadow)
                         {
