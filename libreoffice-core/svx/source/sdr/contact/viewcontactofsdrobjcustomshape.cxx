@@ -25,6 +25,7 @@
 #include <basegfx/matrix/b2dhommatrixtools.hxx>
 #include <svx/obj3d.hxx>
 #include <vcl/canvastools.hxx>
+#include <sdr/primitive2d/sdrdecompositiontools.hxx>
 
 
 namespace sdr::contact
@@ -229,7 +230,11 @@ namespace sdr::contact
                         bWordWrap,
                         b3DShape,
                         aObjectMatrix));
-                rVisitor.visit(xReference);
+                // LOWA: DrawingML inner shadow and reflection
+                rVisitor.visit(drawinglayer::primitive2d::createEmbeddedDrawingMLEffectsPrimitive(
+                    drawinglayer::primitive2d::Primitive2DContainer{ xReference },
+                    GetCustomShapeObj(),
+                    vcl::unotools::b2DRectangleFromRectangle(GetCustomShapeObj().GetSnapRect())));
             }
         }
 

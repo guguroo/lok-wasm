@@ -17,6 +17,7 @@
  *   the License at http://www.apache.org/licenses/LICENSE-2.0 .
  */
 
+#include <sdr/primitive2d/sdrdecompositiontools.hxx>
 #include <sdr/contact/viewcontactofgraphic.hxx>
 #include <sdr/contact/viewobjectcontactofgraphic.hxx>
 #include <svx/svdograf.hxx>
@@ -355,7 +356,11 @@ namespace sdr::contact
                         rGraphicObject,
                         aLocalGrafInfo));
 
-                rVisitor.visit(xReference);
+                // LOWA: DrawingML inner shadow and reflection
+                rVisitor.visit(drawinglayer::primitive2d::createEmbeddedDrawingMLEffectsPrimitive(
+                    drawinglayer::primitive2d::Primitive2DContainer{ xReference },
+                    GetGrafObject(),
+                    vcl::unotools::b2DRectangleFromRectangle(GetGrafObject().GetSnapRect())));
             }
 
             // always append an invisible outline for the cases where no visible content exists

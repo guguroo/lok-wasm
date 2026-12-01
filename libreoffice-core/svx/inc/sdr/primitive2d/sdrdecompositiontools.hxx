@@ -26,6 +26,8 @@
 #include <svx/svxdllapi.h>
 
 // predefines
+class SdrObject;
+
 namespace basegfx {
     class B2DPolygon;
     class B2DPolyPolygon;
@@ -81,6 +83,25 @@ namespace drawinglayer::primitive2d
         Primitive2DContainer SVXCORE_DLLPUBLIC createEmbeddedSoftEdgePrimitive(
             Primitive2DContainer&& aContent,
             sal_Int32 nRadius);
+
+        // LOWA: add the DrawingML reflection (a:reflection) kept in the object's
+        // InteropGrabBag ("EffectProperties"), if any. rObjectRange is the object's
+        // snap range in model units.
+        Primitive2DContainer SVXCORE_DLLPUBLIC createEmbeddedReflectionPrimitive(
+            Primitive2DContainer&& rContent,
+            const SdrObject& rObject,
+            const basegfx::B2DRange& rObjectRange);
+
+        // LOWA: add the DrawingML inner shadow (a:innerShdw) kept in the grab bag, if any
+        Primitive2DContainer SVXCORE_DLLPUBLIC createEmbeddedInnerShadowPrimitive(
+            Primitive2DContainer&& rContent,
+            const SdrObject& rObject);
+
+        // LOWA: inner shadow, then reflection
+        Primitive2DContainer SVXCORE_DLLPUBLIC createEmbeddedDrawingMLEffectsPrimitive(
+            Primitive2DContainer&& rContent,
+            const SdrObject& rObject,
+            const basegfx::B2DRange& rObjectRange);
 
 } // end of namespace drawinglayer::primitive2d
 

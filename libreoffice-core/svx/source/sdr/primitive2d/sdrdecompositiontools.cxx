@@ -58,6 +58,16 @@
 #include <svx/svdpage.hxx>
 #include <sdr/primitive2d/sdrattributecreator.hxx>
 #include <sdr/contact/viewcontactofmasterpagedescriptor.hxx>
+#include <drawinglayer/primitive2d/transformprimitive2d.hxx>
+#include <drawinglayer/attribute/fillgradientattribute.hxx>
+#include <basegfx/utils/bgradient.hxx>
+#include <com/sun/star/beans/PropertyValue.hpp>
+#include <com/sun/star/awt/GradientStyle.hpp>
+#include <svx/svdobj.hxx>
+#include <svx/svdmodel.hxx>
+#include <basegfx/polygon/b2dpolypolygoncutter.hxx>
+#include <basegfx/matrix/b2dhommatrixtools.hxx>
+#include <tools/color.hxx>
 
 using namespace com::sun::star;
 
@@ -886,6 +896,225 @@ sal_uInt32 SlideBackgroundFillPrimitive2D::getPrimitive2DID() const
                 return std::move(aContent);
             Primitive2DContainer aRetval(1);
             aRetval[0] = Primitive2DReference(new SoftEdgePrimitive2D(nRadius, std::move(aContent)));
+            return aRetval;
+        }
+
+        // LOWA: the attributes and the color of a DrawingML effect kept in the grab bag
+        // ("EffectProperties" -> rName -> "Attribs" / "RgbClr" / "RgbClrTransparency")
+        static bool lcl_getGrabBagEffect(const SdrObject& rObject, std::u16string_view rName,
+                                         css::uno::Sequence<css::beans::PropertyValue>& rAttribs,
+                                         ::Color& rColor, sal_Int32& rTransparency)
+        {
+            css::uno::Any aGrabBag;
+            rObject.GetGrabBagItem(aGrabBag);
+            css::uno::Sequence<css::beans::PropertyValue> aProps;
+            if (!(aGrabBag >>= aProps))
+                return false;
+            css::uno::Sequence<css::beans::PropertyValue> aEffects;
+            for (const auto& rProp : aProps)
+                if (rProp.Name == "EffectProperties")
+                    rProp.Value >>= aEffects;
+            for (const auto& rEffect : aEffects)
+            {
+                if (rEffect.Name != rName)
+                    continue;
+                css::uno::Sequence<css::beans::PropertyValue> aSub;
+                rEffect.Value >>= aSub;
+                for (const auto& rSub : aSub)
+                {
+                    if (rSub.Name == "Attribs")
+                        rSub.Value >>= rAttribs;
+                    else if (rSub.Name == "RgbClr")
+                    {
+                        sal_Int32 nColor(0);
+                        if (rSub.Value >>= nColor)
+                            rColor = ::Color(ColorTransparency, nColor);
+                    }
+                    else if (rSub.Name == "RgbClrTransparency")
+                        rSub.Value >>= rTransparency;
+                }
+                return true;
+            }
+            return false;
+        }
+
+        Primitive2DContainer createEmbeddedInnerShadowPrimitive(
+            Primitive2DContainer&& rContent,
+            const SdrObject& rObject)
+        {
+            if (rContent.empty())
+                return std::move(rContent);
+            css::uno::Sequence<css::beans::PropertyValue> aAttribs;
+            ::Color aColor(COL_BLACK);
+            sal_Int32 nTransparency(50); // scheme colors are not resolved here
+            if (!lcl_getGrabBagEffect(rObject, u"innerShdw", aAttribs, aColor, nTransparency))
+                return std::move(rContent);
+            sal_Int32 nBlur(0), nDist(0), nDir(0);
+            for (const auto& rAttr : aAttribs)
+            {
+                if (rAttr.Name == "blurRad") rAttr.Value >>= nBlur;
+                else if (rAttr.Name == "dist") rAttr.Value >>= nDist;
+                else if (rAttr.Name == "dir") rAttr.Value >>= nDir;
+            }
+            const basegfx::B2DPolyPolygon aOutline(rObject.TakeXorPoly());
+            const basegfx::B2DRange aOutlineRange(aOutline.getB2DRange());
+            if (!aOutline.count() || aOutlineRange.isEmpty())
+                return std::move(rContent);
+
+            const double fEmuToModel(
+                rObject.getSdrModelFromSdrObject().GetScaleUnit() == MapUnit::MapTwip
+                    ? 1.0 / 635.0 : 1.0 / 360.0);
+            const double fBlur(nBlur * fEmuToModel);
+            const double fDist(nDist * fEmuToModel);
+            const double fDirRad(basegfx::deg2rad(nDir / 60000.0));
+
+            // the outside of the shape (a frame around it with the outline as its hole),
+            // moved against the shadow's direction: inside the outline it covers the edges the
+            // shadow points to (dir 45 degrees darkens the right and bottom edges, as in Office)
+            basegfx::B2DRange aFrame(aOutlineRange);
+            aFrame.grow(fDist + 2.0 * fBlur + 1.0);
+            basegfx::B2DPolyPolygon aOutside = basegfx::utils::solvePolygonOperationXor(
+                basegfx::B2DPolyPolygon(basegfx::utils::createPolygonFromRect(aFrame)), aOutline);
+            aOutside.transform(basegfx::utils::createTranslateB2DHomMatrix(
+                -fDist * cos(fDirRad), -fDist * sin(fDirRad)));
+
+            Primitive2DContainer aShape{ Primitive2DReference(
+                new PolyPolygonColorPrimitive2D(aOutside, aColor.getBColor())) };
+            Primitive2DContainer aShadow{ Primitive2DReference(
+                new ShadowPrimitive2D(basegfx::B2DHomMatrix(), aColor.getBColor(), fBlur,
+                                      std::move(aShape))) };
+            const double fTransparence(std::clamp(nTransparency / 100.0, 0.0, 1.0));
+            if (fTransparence > 0.0)
+                aShadow = Primitive2DContainer{ Primitive2DReference(
+                    new UnifiedTransparencePrimitive2D(std::move(aShadow), fTransparence)) };
+
+            Primitive2DContainer aRetval(std::move(rContent));
+            aRetval.push_back(Primitive2DReference(new MaskPrimitive2D(aOutline, std::move(aShadow))));
+            return aRetval;
+        }
+
+        Primitive2DContainer createEmbeddedDrawingMLEffectsPrimitive(
+            Primitive2DContainer&& rContent,
+            const SdrObject& rObject,
+            const basegfx::B2DRange& rObjectRange)
+        {
+            return createEmbeddedReflectionPrimitive(
+                createEmbeddedInnerShadowPrimitive(std::move(rContent), rObject), rObject,
+                rObjectRange);
+        }
+
+        Primitive2DContainer createEmbeddedReflectionPrimitive(
+            Primitive2DContainer&& rContent,
+            const SdrObject& rObject,
+            const basegfx::B2DRange& rObjectRange)
+        {
+            if (rContent.empty() || rObjectRange.isEmpty())
+                return std::move(rContent);
+
+            // find "EffectProperties" -> "reflection" -> "Attribs" in the grab bag
+            css::uno::Any aGrabBag;
+            rObject.GetGrabBagItem(aGrabBag);
+            css::uno::Sequence<css::beans::PropertyValue> aProps;
+            if (!(aGrabBag >>= aProps))
+                return std::move(rContent);
+            css::uno::Sequence<css::beans::PropertyValue> aEffects;
+            for (const auto& rProp : aProps)
+                if (rProp.Name == "EffectProperties")
+                    rProp.Value >>= aEffects;
+            bool bFound(false);
+            css::uno::Sequence<css::beans::PropertyValue> aAttribs;
+            for (const auto& rEffect : aEffects)
+            {
+                if (rEffect.Name != "reflection")
+                    continue;
+                bFound = true;
+                css::uno::Sequence<css::beans::PropertyValue> aSub;
+                rEffect.Value >>= aSub;
+                for (const auto& rSub : aSub)
+                    if (rSub.Name == "Attribs")
+                        rSub.Value >>= aAttribs;
+            }
+            if (!bFound)
+                return std::move(rContent);
+
+            // ECMA-376 defaults of CT_ReflectionEffect
+            sal_Int32 nStA(100000), nStPos(0), nEndA(0), nEndPos(100000), nDist(0), nDir(0);
+            sal_Int32 nFadeDir(5400000), nSx(100000), nSy(100000);
+            OUString aAlgn(u"b"_ustr);
+            for (const auto& rAttr : aAttribs)
+            {
+                if (rAttr.Name == "stA") rAttr.Value >>= nStA;
+                else if (rAttr.Name == "stPos") rAttr.Value >>= nStPos;
+                else if (rAttr.Name == "endA") rAttr.Value >>= nEndA;
+                else if (rAttr.Name == "endPos") rAttr.Value >>= nEndPos;
+                else if (rAttr.Name == "dist") rAttr.Value >>= nDist;
+                else if (rAttr.Name == "dir") rAttr.Value >>= nDir;
+                else if (rAttr.Name == "fadeDir") rAttr.Value >>= nFadeDir;
+                else if (rAttr.Name == "sx") rAttr.Value >>= nSx;
+                else if (rAttr.Name == "sy") rAttr.Value >>= nSy;
+                else if (rAttr.Name == "algn") rAttr.Value >>= aAlgn;
+            }
+
+            // EMU -> model units (Writer works in twips, the other applications in 1/100 mm)
+            const double fEmuToModel(
+                rObject.getSdrModelFromSdrObject().GetScaleUnit() == MapUnit::MapTwip
+                    ? 1.0 / 635.0 : 1.0 / 360.0);
+
+            // the point the scaling (mirroring) is done around
+            double fAnchorX(rObjectRange.getCenterX()), fAnchorY(rObjectRange.getCenterY());
+            if (aAlgn.indexOf('l') >= 0) fAnchorX = rObjectRange.getMinX();
+            if (aAlgn.indexOf('r') >= 0) fAnchorX = rObjectRange.getMaxX();
+            if (aAlgn.startsWith("t")) fAnchorY = rObjectRange.getMinY();
+            if (aAlgn.startsWith("b")) fAnchorY = rObjectRange.getMaxY();
+
+            const double fDist(nDist * fEmuToModel);
+            const double fDirRad(basegfx::deg2rad(nDir / 60000.0));
+            basegfx::B2DHomMatrix aMatrix;
+            aMatrix.translate(-fAnchorX, -fAnchorY);
+            aMatrix.scale(nSx / 100000.0, nSy / 100000.0);
+            aMatrix.translate(fAnchorX + fDist * cos(fDirRad), fAnchorY + fDist * sin(fDirRad));
+            basegfx::B2DRange aReflectedRange(rObjectRange);
+            aReflectedRange.transform(aMatrix);
+
+            // transparence mask: white = invisible. OOXML alpha is opacity
+            const double fStT(1.0 - std::clamp(nStA / 100000.0, 0.0, 1.0));
+            const double fEndT(1.0 - std::clamp(nEndA / 100000.0, 0.0, 1.0));
+            double fStPos(std::clamp(nStPos / 100000.0, 0.0, 1.0));
+            double fEndPos(std::clamp(nEndPos / 100000.0, 0.0, 1.0));
+            if (fEndPos < fStPos)
+                std::swap(fStPos, fEndPos);
+            basegfx::BColorStops aStops;
+            aStops.emplace_back(0.0, basegfx::BColor(fStT, fStT, fStT));
+            if (fStPos > 0.0)
+                aStops.emplace_back(fStPos, basegfx::BColor(fStT, fStT, fStT));
+            aStops.emplace_back(fEndPos, basegfx::BColor(fEndT, fEndT, fEndT));
+            if (fEndPos < 1.0)
+                aStops.emplace_back(1.0, basegfx::BColor(fEndT, fEndT, fEndT));
+            // fadeDir 5400000 (downwards) is LibreOffice's linear gradient at angle 0 (top to bottom)
+            const double fAngle(basegfx::deg2rad((5400000 - nFadeDir) / 60000.0));
+            const attribute::FillGradientAttribute aGradient(
+                css::awt::GradientStyle_LINEAR, 0.0, 0.5, 0.5, fAngle, aStops);
+
+            Primitive2DContainer aMirrored{ Primitive2DReference(
+                new TransformPrimitive2D(aMatrix, Primitive2DContainer(rContent))) };
+            // Office draws nothing past endPos: limit the mask there (fade straight down or up only)
+            basegfx::B2DRange aMaskRange(aReflectedRange);
+            if (nFadeDir == 5400000)
+                aMaskRange = basegfx::B2DRange(
+                    aReflectedRange.getMinX(), aReflectedRange.getMinY(), aReflectedRange.getMaxX(),
+                    aReflectedRange.getMinY() + aReflectedRange.getHeight() * fEndPos);
+            else if (nFadeDir == 16200000)
+                aMaskRange = basegfx::B2DRange(
+                    aReflectedRange.getMinX(),
+                    aReflectedRange.getMaxY() - aReflectedRange.getHeight() * fEndPos,
+                    aReflectedRange.getMaxX(), aReflectedRange.getMaxY());
+            Primitive2DContainer aMask{ Primitive2DReference(
+                new FillGradientPrimitive2D(aMaskRange, aReflectedRange, aGradient)) };
+
+            Primitive2DContainer aRetval;
+            aRetval.push_back(Primitive2DReference(
+                new TransparencePrimitive2D(std::move(aMirrored), std::move(aMask))));
+            aRetval.append(std::move(rContent));
             return aRetval;
         }
 
