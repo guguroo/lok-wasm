@@ -26,6 +26,11 @@
 #include <vcl/graph.hxx>
 #include <vcl/BitmapFilter.hxx>
 #include <vcl/BitmapMonochromeFilter.hxx>
+#include <vcl/BitmapTools.hxx>
+#include <vcl/RawBitmap.hxx>
+#include <algorithm>
+#include <cmath>
+#include <vector>
 #include <docmodel/uno/UnoComplexColor.hxx>
 #include <docmodel/uno/UnoGradientTools.hxx>
 #include <basegfx/utils/gradienttools.hxx>
@@ -324,6 +329,123 @@ awt::Size lclGetOriginalSize( const GraphicHelper& rGraphicHelper, const Referen
     return aSizeHmm;
 }
 
+
+/** LOWA: パスのグラデーション（a:path path="rect"/"shape"）を、ビットマップに描くべきかを返す。
+
+    LibreOffice の矩形グラデーションが持てるのは中心の位置だけで、色が変わる範囲は常に図形の
+    大きさになる。OOXML は焦点の矩形（fillToRect）とグラデーションの範囲（tileRect）を別に持つので、
+    焦点が中心にないとき（PowerPoint の「角から」など）や tileRect があるときは、LibreOffice の
+    グラデーションに写すと、角の 1/4 にしか色の変化が出ない。
+*/
+bool lclNeedsPathGradientBitmap(const GradientFillProperties& rProps)
+{
+    if (!rProps.moGradientPath.has_value() || rProps.moGradientPath.value() == XML_circle)
+        return false;
+    if (rProps.moTileRect.has_value())
+    {
+        const geometry::IntegerRectangle2D& rTile = rProps.moTileRect.value();
+        if (rTile.X1 != 0 || rTile.Y1 != 0 || rTile.X2 != 0 || rTile.Y2 != 0)
+            return true;
+    }
+    if (rProps.moFillToRect.has_value())
+    {
+        const geometry::IntegerRectangle2D& rFocus = rProps.moFillToRect.value();
+        // 焦点の矩形の中心が図形の中心にあれば、LibreOffice の矩形グラデーションで足りる
+        if (rFocus.X1 != rFocus.X2 || rFocus.Y1 != rFocus.Y2)
+            return true;
+    }
+    return false;
+}
+
+/** LOWA: パスのグラデーションを、OOXML の定義どおりにビットマップへ描く（図形に引き伸ばして貼る）。
+
+    図形の中の点ごとに、焦点の矩形からグラデーションの範囲（tileRect）の縁までの距離の割合を
+    縦と横で求め、大きいほうを位置 t（0 = 焦点、1 = 範囲の縁）とする。fillToRect と tileRect は
+    どちらも図形の外枠から内側への距離（負なら外側）で、PowerPoint の描き方に合わせて、
+    どちらも図形の外枠を基準に測る。分岐点の位置 0 の色が焦点の色になる。
+*/
+Reference< XGraphic > lclCreatePathGradientGraphic(const GradientFillProperties& rProps,
+                                                   const GraphicHelper& rGraphicHelper, ::Color nPhClr,
+                                                   const css::awt::Size& rSize, bool bFlipH, bool bFlipV)
+{
+    if (rSize.Width <= 0 || rSize.Height <= 0 || rProps.maGradientStops.empty())
+        return nullptr;
+
+    // 分岐点（位置 0..1、色、不透明度 0..1）を位置の順に並べる
+    struct Stop { double fPos; ::Color aColor; double fOpacity; };
+    std::vector<Stop> aStops;
+    for (const auto& rStop : rProps.maGradientStops)
+    {
+        const double fTrans = rStop.second.hasTransparency() ? rStop.second.getTransparency() / 100.0 : 0.0;
+        aStops.push_back({ std::clamp(rStop.first, 0.0, 1.0), rStop.second.getColor(rGraphicHelper, nPhClr),
+                           std::clamp(1.0 - fTrans, 0.0, 1.0) });
+    }
+    std::stable_sort(aStops.begin(), aStops.end(), [](const Stop& a, const Stop& b) { return a.fPos < b.fPos; });
+
+    const double fMax = MAX_PERCENT;
+    const geometry::IntegerRectangle2D aFocus = rProps.moFillToRect.value_or(geometry::IntegerRectangle2D(0, 0, 0, 0));
+    const geometry::IntegerRectangle2D aTile = rProps.moTileRect.value_or(geometry::IntegerRectangle2D(0, 0, 0, 0));
+    const double fFocusL = aFocus.X1 / fMax, fFocusR = 1.0 - aFocus.X2 / fMax;
+    const double fFocusT = aFocus.Y1 / fMax, fFocusB = 1.0 - aFocus.Y2 / fMax;
+    const double fTileL = aTile.X1 / fMax, fTileR = 1.0 - aTile.X2 / fMax;
+    const double fTileT = aTile.Y1 / fMax, fTileB = 1.0 - aTile.Y2 / fMax;
+
+    // 1 方向の、焦点から範囲の縁までの割合（焦点の中なら 0。縁が焦点の内側なら、焦点の外はすべて 1）
+    auto lclRatio = [](double f, double fLo, double fHi, double fEdgeLo, double fEdgeHi) -> double
+    {
+        if (f < fLo)
+            return fEdgeLo < fLo ? (fLo - f) / (fLo - fEdgeLo) : 1.0;
+        if (f > fHi)
+            return fEdgeHi > fHi ? (f - fHi) / (fEdgeHi - fHi) : 1.0;
+        return 0.0;
+    };
+
+    // ビットマップの大きさ: 長い辺を 512 にし、縦横比は図形に合わせる
+    const double fAspect = static_cast<double>(rSize.Width) / rSize.Height;
+    const tools::Long nW = fAspect >= 1.0 ? 512 : std::max<tools::Long>(8, std::lround(512 * fAspect));
+    const tools::Long nH = fAspect >= 1.0 ? std::max<tools::Long>(8, std::lround(512 / fAspect)) : 512;
+
+    vcl::bitmap::RawBitmap aRaw(::Size(nW, nH), 32);
+    for (tools::Long y = 0; y < nH; ++y)
+    {
+        double v = (y + 0.5) / nH;
+        if (bFlipV)
+            v = 1.0 - v;
+        for (tools::Long x = 0; x < nW; ++x)
+        {
+            double u = (x + 0.5) / nW;
+            if (bFlipH)
+                u = 1.0 - u;
+            const double t = std::clamp(std::max(lclRatio(u, fFocusL, fFocusR, fTileL, fTileR),
+                                                 lclRatio(v, fFocusT, fFocusB, fTileT, fTileB)), 0.0, 1.0);
+            // t をはさむ 2 つの分岐点の間で、色と不透明度を線形に補う
+            size_t n = 0;
+            while (n + 1 < aStops.size() && aStops[n + 1].fPos < t)
+                ++n;
+            const Stop& rA = aStops[n];
+            const Stop& rB = (n + 1 < aStops.size() && t > rA.fPos) ? aStops[n + 1] : rA;
+            const double fSpan = rB.fPos - rA.fPos;
+            const double f = fSpan > 0.0 ? std::clamp((t - rA.fPos) / fSpan, 0.0, 1.0) : 0.0;
+            auto lclMix = [f](double a, double b) { return static_cast<sal_uInt8>(std::lround(a + (b - a) * f)); };
+            // 色は、sRGB のガンマを外した線形の光の量で補う（PowerPoint の中間色に合わせる。値をそのまま補うと暗くなる）
+            auto lclMixLight = [f](sal_uInt8 a, sal_uInt8 b)
+            {
+                auto toLinear = [](double c) { c /= 255.0; return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4); };
+                const double fLin = toLinear(a) + (toLinear(b) - toLinear(a)) * f;
+                const double fSrgb = fLin <= 0.0031308 ? fLin * 12.92 : 1.055 * std::pow(fLin, 1.0 / 2.4) - 0.055;
+                return static_cast<sal_uInt8>(std::clamp<long>(std::lround(fSrgb * 255.0), 0, 255));
+            };
+            aRaw.SetPixel(y, x, ::Color(ColorAlpha,
+                                        lclMix(rA.fOpacity * 255.0, rB.fOpacity * 255.0),
+                                        lclMixLight(rA.aColor.GetRed(), rB.aColor.GetRed()),
+                                        lclMixLight(rA.aColor.GetGreen(), rB.aColor.GetGreen()),
+                                        lclMixLight(rA.aColor.GetBlue(), rB.aColor.GetBlue())));
+        }
+    }
+    const BitmapEx aBitmap(vcl::bitmap::CreateFromData(std::move(aRaw)));
+    return Graphic(aBitmap).GetXGraphic();
+}
+
 } // namespace
 
 void GradientFillProperties::assignUsed( const GradientFillProperties& rSourceProps )
@@ -457,6 +579,26 @@ void FillProperties::pushToPropMap(ShapePropertyMap& rPropMap, const GraphicHelp
         break;
 
         case XML_gradFill:
+            // LOWA: LibreOffice のグラデーションで表せないパスのグラデーションは、ビットマップに描いて貼る
+            // （lclNeedsPathGradientBitmap の説明を参照）
+            if (lclNeedsPathGradientBitmap(maGradientProps) && rPropMap.supportsProperty(ShapeProperty::FillBitmap))
+            {
+                Reference< XGraphic > xGraphic = lclCreatePathGradientGraphic(maGradientProps, rGraphicHelper, nPhClr, rSize, bFlipH, bFlipV);
+                if (xGraphic.is())
+                {
+                    bool bSet = false;
+                    if (rPropMap.supportsProperty(ShapeProperty::FillBitmapName))
+                        bSet = rPropMap.setProperty(ShapeProperty::FillBitmapName, xGraphic);
+                    if (!bSet)
+                        bSet = rPropMap.setProperty(ShapeProperty::FillBitmap, xGraphic);
+                    if (bSet)
+                    {
+                        rPropMap.setProperty(ShapeProperty::FillBitmapMode, BitmapMode_STRETCH);
+                        eFillStyle = FillStyle_BITMAP;
+                        break;
+                    }
+                }
+            }
             // do not create gradient struct if property is not supported...
             if( rPropMap.supportsProperty( ShapeProperty::FillGradient ) )
             {
