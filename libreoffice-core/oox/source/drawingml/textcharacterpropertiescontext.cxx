@@ -147,6 +147,14 @@ ContextHandlerRef TextCharacterPropertiesContext::onCreateContext( sal_Int32 aEl
             if (getCurrentElement() == A_TOKEN( effectLst ))
                 mrTextCharacterProperties.moShadow = true;
             return nullptr;
+        // LOWA: 文字の内側の影
+        case A_TOKEN( innerShdw ):
+            if (getCurrentElement() != A_TOKEN( effectLst ))
+                return nullptr;
+            mrTextCharacterProperties.moInnerShadowBlur = rAttribs.getInteger( XML_blurRad, 0 );
+            mrTextCharacterProperties.moInnerShadowDist = rAttribs.getInteger( XML_dist, 0 );
+            mrTextCharacterProperties.moInnerShadowDir = rAttribs.getInteger( XML_dir, 0 );
+            return new ColorContext(*this, mrTextCharacterProperties.maInnerShadowColor);
         // LOWA: 文字の反射（属性だけ。色は使わない）
         case A_TOKEN( reflection ):
             if (getCurrentElement() == A_TOKEN( effectLst ))

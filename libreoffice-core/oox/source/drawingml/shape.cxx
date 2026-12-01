@@ -1889,6 +1889,31 @@ Reference< XShape > const & Shape::createAndInsert(
                 }
             }
 
+            // LOWA: text inner shadow (the first run of the shape's text that has one)
+            if (mpTextBody && aServiceName == "com.sun.star.drawing.CustomShape")
+            {
+                bool bInnerShadowDone(false);
+                for (const auto& pPara : mpTextBody->getParagraphs())
+                {
+                    for (const auto& pRun : pPara->getRuns())
+                    {
+                        const TextCharacterProperties& rRunProps = pRun->getTextCharacterProperties();
+                        if (!rRunProps.moInnerShadowDist.has_value() || !rRunProps.maInnerShadowColor.isUsed())
+                            continue;
+                        putPropertyToGrabBag(u"LowaTextInnerShadow"_ustr, uno::Any(comphelper::InitPropertySequence({
+                            { "BlurEmu", uno::Any(rRunProps.moInnerShadowBlur.value_or(0)) },
+                            { "DistEmu", uno::Any(rRunProps.moInnerShadowDist.value_or(0)) },
+                            { "Dir", uno::Any(rRunProps.moInnerShadowDir.value_or(0)) },
+                            { "Color", uno::Any(sal_Int32(rRunProps.maInnerShadowColor.getColor(rGraphicHelper))) },
+                            { "Transparency", uno::Any(sal_Int32(rRunProps.maInnerShadowColor.getTransparency())) } })));
+                        bInnerShadowDone = true;
+                        break;
+                    }
+                    if (bInnerShadowDone)
+                        break;
+                }
+            }
+
             // LOWA: skewed shadow (see above)
             if (bLowaSkewShadow)
                 putPropertyToGrabBag(u"LowaSkewShadow"_ustr, uno::Any(true));
