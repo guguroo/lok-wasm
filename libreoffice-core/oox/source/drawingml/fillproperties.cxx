@@ -382,6 +382,7 @@ Reference< XGraphic > lclCreatePathGradientGraphic(const GradientFillProperties&
                            std::clamp(1.0 - fTrans, 0.0, 1.0) });
     }
     std::stable_sort(aStops.begin(), aStops.end(), [](const Stop& a, const Stop& b) { return a.fPos < b.fPos; });
+    const bool bTwoStops = aStops.size() == 2;
 
     const double fMax = MAX_PERCENT;
     const geometry::IntegerRectangle2D aFocus = rProps.moFillToRect.value_or(geometry::IntegerRectangle2D(0, 0, 0, 0));
@@ -426,11 +427,17 @@ Reference< XGraphic > lclCreatePathGradientGraphic(const GradientFillProperties&
             const Stop& rA = aStops[n];
             const Stop& rB = (n + 1 < aStops.size() && t > rA.fPos) ? aStops[n + 1] : rA;
             const double fSpan = rB.fPos - rA.fPos;
-            const double f = fSpan > 0.0 ? std::clamp((t - rA.fPos) / fSpan, 0.0, 1.0) : 0.0;
+            double f = fSpan > 0.0 ? std::clamp((t - rA.fPos) / fSpan, 0.0, 1.0) : 0.0;
+            // 分岐点が 2 つのときは、Office と同じく位置に S 字をかける（lclAddLinearLightStops を参照）
+            if (bTwoStops)
+                f = f * f * (3.0 - 2.0 * f);
             auto lclMix = [f](double a, double b) { return static_cast<sal_uInt8>(std::lround(a + (b - a) * f)); };
-            // 色は、sRGB のガンマを外した線形の光の量で補う（PowerPoint の中間色に合わせる。値をそのまま補うと暗くなる）
-            auto lclMixLight = [f](sal_uInt8 a, sal_uInt8 b)
+            // 色は、分岐点が 2 つなら sRGB のガンマを外した線形の光の量で補い（Office の中間色に合わせる）、
+            // 3 つ以上なら値のまま補う
+            auto lclMixLight = [f, bTwoStops](sal_uInt8 a, sal_uInt8 b)
             {
+                if (!bTwoStops)
+                    return static_cast<sal_uInt8>(std::lround(a + (b - a) * f));
                 auto toLinear = [](double c) { c /= 255.0; return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4); };
                 const double fLin = toLinear(a) + (toLinear(b) - toLinear(a)) * f;
                 const double fSrgb = fLin <= 0.0031308 ? fLin * 12.92 : 1.055 * std::pow(fLin, 1.0 / 2.4) - 0.055;
@@ -488,6 +495,54 @@ sal_uInt8 lclOpacityOf(const Color& rColor)
     if (!rColor.isUsed() || !rColor.hasTransparency())
         return 255;
     return static_cast<sal_uInt8>(std::clamp<sal_Int32>(std::lround(255.0 * (100 - rColor.getTransparency()) / 100.0), 0, 255));
+}
+
+
+/** LOWA: 分岐点が 2 つのグラデーションに、Office と同じ補い方の色の分岐点を足す。
+
+    Word・Excel・PowerPoint の PDF を測ると、分岐点が 2 つのグラデーションは、色を sRGB のガンマを外した
+    線形の光の量で補い、位置にはなめらかな S 字（3t^2 - 2t^3）がかかる（赤→青の 1/4・中間・3/4 は
+    (237,0,105)・(186,0,186)・(105,0,238)）。LibreOffice は値をそのまま直線で補うので、中間が暗くなる
+    （(127,0,128)）。分岐点が 3 つ以上なら Office も値のまま直線で補うので、何もしない。
+    2 つの分岐点のあいだを nSub に分けて補った色の分岐点を足しておけば、LibreOffice がそのあいだを
+    直線で補っても、ほぼ Office と同じ色になる。透明度の分岐点はそのまま。
+*/
+basegfx::BColorStops lclAddLinearLightStops(const basegfx::BColorStops& rStops)
+{
+    constexpr int nSub = 16;
+    auto lclToLinear = [](double c) { return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4); };
+    auto lclToSrgb = [](double c) { return c <= 0.0031308 ? c * 12.92 : 1.055 * std::pow(c, 1.0 / 2.4) - 0.055; };
+    if (rStops.size() != 2)
+        return rStops;
+    basegfx::BColorStops aRet;
+    for (size_t i = 0; i < rStops.size(); ++i)
+    {
+        aRet.push_back(rStops[i]);
+        if (i + 1 >= rStops.size())
+            break;
+        const basegfx::BColorStop& rA = rStops[i];
+        const basegfx::BColorStop& rB = rStops[i + 1];
+        const double fSpan = rB.getStopOffset() - rA.getStopOffset();
+        if (fSpan <= 0.0 || rA.getStopColor() == rB.getStopColor())
+            continue;
+        const basegfx::BColor& rCA = rA.getStopColor();
+        const basegfx::BColor& rCB = rB.getStopColor();
+        for (int k = 1; k < nSub; ++k)
+        {
+            const double t = static_cast<double>(k) / nSub;
+            const double f = t * t * (3.0 - 2.0 * t);
+            auto lclMix = [&](double a, double b)
+            {
+                const double fLin = lclToLinear(a) + (lclToLinear(b) - lclToLinear(a)) * f;
+                return std::clamp(lclToSrgb(fLin), 0.0, 1.0);
+            };
+            aRet.emplace_back(rA.getStopOffset() + fSpan * t,
+                              basegfx::BColor(lclMix(rCA.getRed(), rCB.getRed()),
+                                              lclMix(rCA.getGreen(), rCB.getGreen()),
+                                              lclMix(rCA.getBlue(), rCB.getBlue())));
+        }
+    }
+    return aRet;
 }
 
 } // namespace
@@ -658,6 +713,9 @@ void FillProperties::pushToPropMap(ShapePropertyMap& rPropMap, const GraphicHelp
                     aColorStops.emplace_back(rCandidate.first, aColor.getBColor());
                     bContainsTransparency = bContainsTransparency || rCandidate.second.hasTransparency();
                 }
+
+                // LOWA: 分岐点のあいだの色を Office と同じ補い方にする（lclAddLinearLightStops を参照）
+                aColorStops = lclAddLinearLightStops(aColorStops);
 
                 // if we have transparency, convert to BColorStops
                 if (bContainsTransparency)
