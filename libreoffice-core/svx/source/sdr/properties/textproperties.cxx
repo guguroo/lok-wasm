@@ -54,7 +54,10 @@ namespace sdr::properties
                 svl::Items<SDRATTR_START, SDRATTR_SHADOW_LAST,
                 SDRATTR_MISC_FIRST, SDRATTR_MISC_LAST,
                 SDRATTR_TEXTDIRECTION, SDRATTR_TEXTDIRECTION,
-                SDRATTR_TEXTCOLUMNS_FIRST, SDRATTR_TEXTCOLUMNS_LAST,
+                // LOWA: glow and soft edge too (SDRATTR_GLOW_FIRST..SDRATTR_SOFTEDGE_LAST comes
+                // right before the text columns), so that the shapes of OOXML charts (paths and
+                // rectangles) keep them; their view contacts draw them (lowachartfx.hxx)
+                SDRATTR_GLOW_FIRST, SDRATTR_TEXTCOLUMNS_LAST,
 
                 // range from SdrTextObj
                 EE_ITEMS_START, EE_ITEMS_END>);

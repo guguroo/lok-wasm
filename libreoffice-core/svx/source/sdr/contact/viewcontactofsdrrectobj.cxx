@@ -26,7 +26,8 @@
 #include <svx/svdmodel.hxx>
 #include <vcl/canvastools.hxx>
 #include <svx/sdmetitm.hxx>
-#include <sdr/primitive2d/sdrdecompositiontools.hxx>
+#include <sdr/primitive2d/lowachartfx.hxx>
+#include <basegfx/polygon/b2dpolygontools.hxx>
 
 namespace sdr::contact {
 
@@ -70,12 +71,15 @@ void ViewContactOfSdrRectObj::createViewIndependentPrimitive2DSequence(drawingla
     // #i105856# use knowledge about pickthrough from the model
     const bool bPickThroughTransparentTextFrames(GetRectObj().getSdrModelFromSdrObject().IsPickThroughTransparentTextFrames());
 
-    // LOWA: glow and soft edge (DrawingML effects of the OOXML chart area and plot area, set by
-    // chart2 PropertyMapper::applyLowaEffects), which SdrRectanglePrimitive2D does not draw. Only for
-    // rectangles without text; the shadow then is the shadow of the glow.
-    const sal_Int32 nSoftEdgeRadius(aAttribute.getSoftEdgeRadius());
-    const bool bGlow(!aAttribute.getGlow().isDefault());
-    if ((nSoftEdgeRadius > 0 || bGlow) && !GetRectObj().HasText())
+    // LOWA: DrawingML effects of the OOXML chart area and plot area (oox objectformatter.cxx, chart2
+    // PropertyMapper::applyLowaEffects): gradient / compound frame lines, glow and soft edge, which
+    // SdrRectanglePrimitive2D does not draw (lowachartfx.hxx). Only for rectangles without text.
+    drawinglayer::primitive2d::LowaLineFx aLowaLineFx;
+    const bool bLowaLineFx(drawinglayer::primitive2d::lowaGetLineFx(GetRectObj(), aLowaLineFx));
+    // the effects also for a line without core line and fill (the line fx hides the core line)
+    const drawinglayer::attribute::SdrLineFillEffectsTextAttribute aLowaEffects(
+        drawinglayer::primitive2d::createNewSdrLineFillEffectsTextAttribute(rItemSet, GetRectObj().getText(0), true));
+    if ((bLowaLineFx || drawinglayer::primitive2d::lowaHasGlowOrSoftEdge(aLowaEffects)) && !GetRectObj().HasText())
     {
         using namespace drawinglayer::primitive2d;
         const drawinglayer::attribute::SdrLineFillEffectsTextAttribute aAttributeNoShadow(
@@ -83,12 +87,16 @@ void ViewContactOfSdrRectObj::createViewIndependentPrimitive2DSequence(drawingla
         Primitive2DContainer aContent{ Primitive2DReference(new SdrRectanglePrimitive2D(
             aObjectMatrix, aAttributeNoShadow, fCornerRadiusX, fCornerRadiusY,
             GetRectObj().IsTextFrame() && !bPickThroughTransparentTextFrames)) };
-        if (nSoftEdgeRadius > 0)
-            aContent = createEmbeddedSoftEdgePrimitive(std::move(aContent), nSoftEdgeRadius);
-        if (bGlow)
-            aContent = createEmbeddedGlowPrimitive(std::move(aContent), aAttribute.getGlow());
-        if (!aAttribute.getShadow().isDefault())
-            aContent = createEmbeddedShadowPrimitive(std::move(aContent), aAttribute.getShadow());
+        if (bLowaLineFx)
+        {
+            // the outline of the rectangle in model coordinates
+            basegfx::B2DPolygon aOutline(basegfx::utils::createPolygonFromRect(
+                basegfx::B2DRange(0.0, 0.0, 1.0, 1.0), fCornerRadiusX, fCornerRadiusY));
+            aOutline.transform(aObjectMatrix);
+            aContent.append(lowaCreateLineFx(GetRectObj(), basegfx::B2DPolyPolygon(aOutline),
+                                             aLowaLineFx, rItemSet));
+        }
+        aContent = lowaEmbedEffects(std::move(aContent), aLowaEffects);
         for (auto& rPrimitive : aContent)
             rVisitor.visit(rPrimitive);
         return;

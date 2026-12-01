@@ -308,6 +308,7 @@ $(eval $(call gb_Library_add_exception_objects,svxcore,\
     svx/source/sdr/primitive2d/sdrframeborderprimitive2d \
     svx/source/sdr/primitive2d/sdrattributecreator \
     svx/source/sdr/primitive2d/sdrdecompositiontools \
+    svx/source/sdr/primitive2d/lowachartfx \
     svx/source/sdr/primitive3d/sdrattributecreator3d \
     svx/source/sdr/properties/pageproperties \
     svx/source/sdr/properties/e3dsceneproperties \
