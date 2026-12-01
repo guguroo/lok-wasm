@@ -1800,6 +1800,30 @@ Reference< XShape > const & Shape::createAndInsert(
                 putPropertyToGrabBag("EffectProperties", uno::Any(comphelper::containerToSequence(aEffects)));
             }
 
+            // LOWA: text glow (the first run of the shape's text that has one)
+            if (mpTextBody && aServiceName == "com.sun.star.drawing.CustomShape")
+            {
+                bool bGlowDone(false);
+                for (const auto& pPara : mpTextBody->getParagraphs())
+                {
+                    for (const auto& pRun : pPara->getRuns())
+                    {
+                        const TextCharacterProperties& rRunProps = pRun->getTextCharacterProperties();
+                        if (!rRunProps.moGlowRad.has_value() || !rRunProps.moGlowRad.value()
+                            || !rRunProps.maGlowColor.isUsed())
+                            continue;
+                        putPropertyToGrabBag(u"LowaTextGlow"_ustr, uno::Any(comphelper::InitPropertySequence({
+                            { "RadiusEmu", uno::Any(rRunProps.moGlowRad.value()) },
+                            { "Color", uno::Any(sal_Int32(rRunProps.maGlowColor.getColor(rGraphicHelper))) },
+                            { "Transparency", uno::Any(sal_Int32(rRunProps.maGlowColor.getTransparency())) } })));
+                        bGlowDone = true;
+                        break;
+                    }
+                    if (bGlowDone)
+                        break;
+                }
+            }
+
             // LOWA: skewed shadow (see above)
             if (bLowaSkewShadow)
                 putPropertyToGrabBag(u"LowaSkewShadow"_ustr, uno::Any(true));

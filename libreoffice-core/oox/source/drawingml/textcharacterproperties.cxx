@@ -68,6 +68,8 @@ void TextCharacterProperties::assignUsed( const TextCharacterProperties& rSource
     assignIfUsed( moUnderlineLineFollowText, rSourceProps.moUnderlineLineFollowText );
     assignIfUsed( moUnderlineFillFollowText, rSourceProps.moUnderlineFillFollowText );
     assignIfUsed( moShadow, rSourceProps.moShadow );
+    assignIfUsed( moGlowRad, rSourceProps.moGlowRad );
+    maGlowColor.assignIfUsed( rSourceProps.maGlowColor );
     assignIfUsed( moTextOutlineProperties, rSourceProps.moTextOutlineProperties);
 
     maTextEffectsProperties = rSourceProps.maTextEffectsProperties;

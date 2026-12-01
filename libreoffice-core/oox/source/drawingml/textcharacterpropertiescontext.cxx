@@ -137,6 +137,12 @@ ContextHandlerRef TextCharacterPropertiesContext::onCreateContext( sal_Int32 aEl
             if (getCurrentElement() == A_TOKEN( effectLst ))
                 mrTextCharacterProperties.moShadow = true;
             return nullptr;
+        // LOWA: 文字の光彩（半径と色）
+        case A_TOKEN( glow ):
+            if (getCurrentElement() != A_TOKEN( effectLst ))
+                return nullptr;
+            mrTextCharacterProperties.moGlowRad = rAttribs.getInteger( XML_rad, 0 );
+            return new ColorContext(*this, mrTextCharacterProperties.maGlowColor);
         case A_TOKEN( highlight ):  // CT_Color
             return new ColorContext(*this, mrTextCharacterProperties.maHighlightColor);
         case W_TOKEN( highlight ):

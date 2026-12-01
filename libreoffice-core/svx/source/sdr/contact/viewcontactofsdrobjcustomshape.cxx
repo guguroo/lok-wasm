@@ -26,6 +26,11 @@
 #include <svx/obj3d.hxx>
 #include <vcl/canvastools.hxx>
 #include <sdr/primitive2d/sdrdecompositiontools.hxx>
+#include <drawinglayer/primitive2d/glowprimitive2d.hxx>
+#include <drawinglayer/attribute/sdrlineattribute.hxx>
+#include <basegfx/polygon/b2dpolygontools.hxx>
+#include <com/sun/star/beans/PropertyValue.hpp>
+#include <svx/svdmodel.hxx>
 
 
 namespace sdr::contact
@@ -230,9 +235,49 @@ namespace sdr::contact
                         bWordWrap,
                         b3DShape,
                         aObjectMatrix));
+                // LOWA: text glow from the grab bag (LowaTextGlow): the text alone, glowing,
+                // drawn before the shape so the glow shows around the letters
+                drawinglayer::primitive2d::Primitive2DContainer aWithTextGlow{ xReference };
+                if (bHasText)
+                {
+                    css::uno::Any aGrabBag;
+                    GetCustomShapeObj().GetGrabBagItem(aGrabBag);
+                    css::uno::Sequence<css::beans::PropertyValue> aProps;
+                    css::uno::Sequence<css::beans::PropertyValue> aGlow;
+                    if (aGrabBag >>= aProps)
+                        for (const auto& rProp : aProps)
+                            if (rProp.Name == "LowaTextGlow")
+                                rProp.Value >>= aGlow;
+                    sal_Int32 nRadiusEmu(0), nColor(0), nTransparency(0);
+                    for (const auto& rProp : aGlow)
+                    {
+                        if (rProp.Name == "RadiusEmu") rProp.Value >>= nRadiusEmu;
+                        else if (rProp.Name == "Color") rProp.Value >>= nColor;
+                        else if (rProp.Name == "Transparency") rProp.Value >>= nTransparency;
+                    }
+                    if (nRadiusEmu > 0)
+                    {
+                        const double fRadius(nRadiusEmu
+                            / (GetCustomShapeObj().getSdrModelFromSdrObject().GetScaleUnit() == MapUnit::MapTwip
+                                   ? 635.0 : 360.0));
+                        ::Color aGlowColor(ColorTransparency, nColor);
+                        aGlowColor.SetAlpha(255 - std::round(std::clamp(nTransparency, sal_Int32(0), sal_Int32(100)) / 100.0 * 255.0));
+                        drawinglayer::primitive2d::Primitive2DContainer aText{
+                            drawinglayer::primitive2d::createTextPrimitive(
+                                basegfx::B2DPolyPolygon(basegfx::utils::createUnitPolygon()),
+                                aTextBoxMatrix, aAttribute.getText(),
+                                drawinglayer::attribute::SdrLineAttribute(), false, bWordWrap) };
+                        aWithTextGlow = drawinglayer::primitive2d::Primitive2DContainer{
+                            drawinglayer::primitive2d::Primitive2DReference(
+                                new drawinglayer::primitive2d::GlowPrimitive2D(
+                                    aGlowColor, fRadius, std::move(aText))),
+                            xReference };
+                    }
+                }
+
                 // LOWA: DrawingML inner shadow and reflection
                 rVisitor.visit(drawinglayer::primitive2d::createEmbeddedDrawingMLEffectsPrimitive(
-                    drawinglayer::primitive2d::Primitive2DContainer{ xReference },
+                    std::move(aWithTextGlow),
                     GetCustomShapeObj(),
                     vcl::unotools::b2DRectangleFromRectangle(GetCustomShapeObj().GetSnapRect())));
             }

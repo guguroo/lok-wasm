@@ -60,6 +60,9 @@ struct TextCharacterProperties
     std::optional< bool >    moUnderlineFillFollowText;
     /// LOWA: 文字の外側の影（a:effectLst の outerShdw・prstShdw）。空の effectLst は「影なし」
     std::optional< bool >    moShadow;
+    /// LOWA: 文字の光彩（a:effectLst の a:glow）の半径（EMU）と色
+    std::optional< sal_Int32 > moGlowRad;
+    Color               maGlowColor;
     std::optional<LineProperties> moTextOutlineProperties;
 
     FillProperties      maFillProperties;
