@@ -26,7 +26,7 @@ untouched or best-effort.
 ## What differs from upstream
 
 The base is upstream `main` at commit `6d556be` (`VERSION` v0.2.3). `git diff 6d556be lowa-fixes -- . ':!README.md'`
-lists every change (22 files). In short:
+lists every change (27 files). In short:
 
 **Fixes for docx/xlsx → PDF**
 - `desktop/source/lib/init.cxx`: documents were loaded with a hard-coded `FilterName="MS Word 2007 XML"`, so
