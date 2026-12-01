@@ -65,6 +65,11 @@ struct TextCharacterProperties
     Color               maGlowColor;
     /// LOWA: 文字のソフトエッジ（a:effectLst の a:softEdge）の半径（EMU）
     std::optional< sal_Int32 > moSoftEdgeRad;
+    /// LOWA: 文字の外側の影（a:outerShdw）のぼかし・距離（EMU）・向き（1/60000 度）と色
+    std::optional< sal_Int32 > moShadowBlur;
+    std::optional< sal_Int32 > moShadowDist;
+    std::optional< sal_Int32 > moShadowDir;
+    Color               maShadowColor;
     std::optional<LineProperties> moTextOutlineProperties;
 
     FillProperties      maFillProperties;

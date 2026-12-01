@@ -133,6 +133,14 @@ ContextHandlerRef TextCharacterPropertiesContext::onCreateContext( sal_Int32 aEl
             mrTextCharacterProperties.moShadow = false;
             return this;
         case A_TOKEN( outerShdw ):
+            if (getCurrentElement() != A_TOKEN( effectLst ))
+                return nullptr;
+            mrTextCharacterProperties.moShadow = true;
+            // LOWA: the details, for drawing the shadow of a shape's text
+            mrTextCharacterProperties.moShadowBlur = rAttribs.getInteger( XML_blurRad, 0 );
+            mrTextCharacterProperties.moShadowDist = rAttribs.getInteger( XML_dist, 0 );
+            mrTextCharacterProperties.moShadowDir = rAttribs.getInteger( XML_dir, 0 );
+            return new ColorContext(*this, mrTextCharacterProperties.maShadowColor);
         case A_TOKEN( prstShdw ):
             if (getCurrentElement() == A_TOKEN( effectLst ))
                 mrTextCharacterProperties.moShadow = true;

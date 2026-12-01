@@ -71,6 +71,10 @@ void TextCharacterProperties::assignUsed( const TextCharacterProperties& rSource
     assignIfUsed( moGlowRad, rSourceProps.moGlowRad );
     maGlowColor.assignIfUsed( rSourceProps.maGlowColor );
     assignIfUsed( moSoftEdgeRad, rSourceProps.moSoftEdgeRad );
+    assignIfUsed( moShadowBlur, rSourceProps.moShadowBlur );
+    assignIfUsed( moShadowDist, rSourceProps.moShadowDist );
+    assignIfUsed( moShadowDir, rSourceProps.moShadowDir );
+    maShadowColor.assignIfUsed( rSourceProps.maShadowColor );
     assignIfUsed( moTextOutlineProperties, rSourceProps.moTextOutlineProperties);
 
     maTextEffectsProperties = rSourceProps.maTextEffectsProperties;

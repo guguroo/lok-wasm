@@ -28,6 +28,9 @@
 #include <sdr/primitive2d/sdrdecompositiontools.hxx>
 #include <drawinglayer/primitive2d/glowprimitive2d.hxx>
 #include <drawinglayer/primitive2d/softedgeprimitive2d.hxx>
+#include <drawinglayer/primitive2d/shadowprimitive2d.hxx>
+#include <drawinglayer/primitive2d/unifiedtransparenceprimitive2d.hxx>
+#include <basegfx/matrix/b2dhommatrixtools.hxx>
 #include <drawinglayer/attribute/sdrlineattribute.hxx>
 #include <basegfx/polygon/b2dpolygontools.hxx>
 #include <com/sun/star/beans/PropertyValue.hpp>
@@ -293,6 +296,56 @@ namespace sdr::contact
                                 new drawinglayer::primitive2d::GlowPrimitive2D(
                                     aGlowColor, fRadius, std::move(aText))),
                             xReference };
+                    }
+                }
+
+                // LOWA: text shadow from the grab bag (LowaTextShadow): the text alone, moved,
+                // blurred and colored, drawn before the shape
+                if (bHasText)
+                {
+                    css::uno::Any aGrabBag;
+                    GetCustomShapeObj().GetGrabBagItem(aGrabBag);
+                    css::uno::Sequence<css::beans::PropertyValue> aProps;
+                    css::uno::Sequence<css::beans::PropertyValue> aShadow;
+                    if (aGrabBag >>= aProps)
+                        for (const auto& rProp : aProps)
+                            if (rProp.Name == "LowaTextShadow")
+                                rProp.Value >>= aShadow;
+                    if (aShadow.hasElements())
+                    {
+                        sal_Int32 nBlurEmu(0), nDistEmu(0), nDir(0), nColor(0), nTransparency(0);
+                        for (const auto& rProp : aShadow)
+                        {
+                            if (rProp.Name == "BlurEmu") rProp.Value >>= nBlurEmu;
+                            else if (rProp.Name == "DistEmu") rProp.Value >>= nDistEmu;
+                            else if (rProp.Name == "Dir") rProp.Value >>= nDir;
+                            else if (rProp.Name == "Color") rProp.Value >>= nColor;
+                            else if (rProp.Name == "Transparency") rProp.Value >>= nTransparency;
+                        }
+                        const double fEmuToModel(
+                            GetCustomShapeObj().getSdrModelFromSdrObject().GetScaleUnit() == MapUnit::MapTwip
+                                ? 1.0 / 635.0 : 1.0 / 360.0);
+                        const double fDirRad(basegfx::deg2rad(nDir / 60000.0));
+                        drawinglayer::primitive2d::Primitive2DContainer aText{
+                            drawinglayer::primitive2d::createTextPrimitive(
+                                basegfx::B2DPolyPolygon(basegfx::utils::createUnitPolygon()),
+                                aTextBoxMatrix, aAttribute.getText(),
+                                drawinglayer::attribute::SdrLineAttribute(), false, bWordWrap) };
+                        drawinglayer::primitive2d::Primitive2DContainer aTextShadow{
+                            drawinglayer::primitive2d::Primitive2DReference(
+                                new drawinglayer::primitive2d::ShadowPrimitive2D(
+                                    basegfx::utils::createTranslateB2DHomMatrix(
+                                        nDistEmu * fEmuToModel * cos(fDirRad),
+                                        nDistEmu * fEmuToModel * sin(fDirRad)),
+                                    ::Color(ColorTransparency, nColor).getBColor(),
+                                    nBlurEmu * fEmuToModel, std::move(aText))) };
+                        if (nTransparency > 0)
+                            aTextShadow = drawinglayer::primitive2d::Primitive2DContainer{
+                                drawinglayer::primitive2d::Primitive2DReference(
+                                    new drawinglayer::primitive2d::UnifiedTransparencePrimitive2D(
+                                        std::move(aTextShadow), std::min(nTransparency, sal_Int32(100)) / 100.0)) };
+                        aTextShadow.append(std::move(aWithTextGlow));
+                        aWithTextGlow = std::move(aTextShadow);
                     }
                 }
 

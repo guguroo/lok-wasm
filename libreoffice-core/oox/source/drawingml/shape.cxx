@@ -1459,6 +1459,7 @@ Reference< XShape > const & Shape::createAndInsert(
         // svx draws such a shadow from the outerShdw attributes in the grab bag
         // (EffectProperties, flagged by "LowaSkewShadow" below): hide the core shadow then.
         bool bLowaSkewShadow(false);
+        bool bLowaTextShadow(false); // LOWA: the text shadow is drawn by svx (LowaTextShadow)
         if (aServiceName == "com.sun.star.drawing.CustomShape"
             || aServiceName == "com.sun.star.drawing.GraphicObjectShape")
         {
@@ -1844,6 +1845,30 @@ Reference< XShape > const & Shape::createAndInsert(
                 }
             }
 
+            // LOWA: text shadow with blur, color and offset (the first run that has one)
+            if (mpTextBody && aServiceName == "com.sun.star.drawing.CustomShape")
+            {
+                for (const auto& pPara : mpTextBody->getParagraphs())
+                {
+                    for (const auto& pRun : pPara->getRuns())
+                    {
+                        const TextCharacterProperties& rRunProps = pRun->getTextCharacterProperties();
+                        if (!rRunProps.moShadowDist.has_value() || !rRunProps.maShadowColor.isUsed())
+                            continue;
+                        putPropertyToGrabBag(u"LowaTextShadow"_ustr, uno::Any(comphelper::InitPropertySequence({
+                            { "BlurEmu", uno::Any(rRunProps.moShadowBlur.value_or(0)) },
+                            { "DistEmu", uno::Any(rRunProps.moShadowDist.value_or(0)) },
+                            { "Dir", uno::Any(rRunProps.moShadowDir.value_or(0)) },
+                            { "Color", uno::Any(sal_Int32(rRunProps.maShadowColor.getColor(rGraphicHelper))) },
+                            { "Transparency", uno::Any(sal_Int32(rRunProps.maShadowColor.getTransparency())) } })));
+                        bLowaTextShadow = true;
+                        break;
+                    }
+                    if (bLowaTextShadow)
+                        break;
+                }
+            }
+
             // LOWA: skewed shadow (see above)
             if (bLowaSkewShadow)
                 putPropertyToGrabBag(u"LowaSkewShadow"_ustr, uno::Any(true));
@@ -2053,6 +2078,17 @@ Reference< XShape > const & Shape::createAndInsert(
                 xText->setString("");
                 Reference < XTextCursor > xAt = xText->createTextCursor();
                 getTextBody()->insertAt( rFilterBase, xText, xAt, aCharStyleProperties, mpMasterTextListStyle );
+
+                // LOWA: svx draws the text shadow (LowaTextShadow): no core character shadow too
+                if (bLowaTextShadow)
+                {
+                    Reference<XTextCursor> xAll = xText->createTextCursor();
+                    xAll->gotoStart(false);
+                    xAll->gotoEnd(true);
+                    Reference<beans::XPropertySet> xAllProps(xAll, UNO_QUERY);
+                    if (xAllProps.is())
+                        xAllProps->setPropertyValue(u"CharShadowed"_ustr, uno::Any(false));
+                }
 
                 const TextParagraphVector& rParagraphs = getTextBody()->getParagraphs();
                 if (!rParagraphs.empty())
