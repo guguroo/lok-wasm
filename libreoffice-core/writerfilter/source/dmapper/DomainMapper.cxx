@@ -3487,6 +3487,11 @@ void DomainMapper::sprmWithProps( Sprm& rSprm, const PropertyMapPtr& rContext )
                 {
                     rContext->Insert(PROP_CHAR_TRANSPARENCE, uno::Any(nTransparency));
                 }
+
+                // LOWA: show a w14:shadow as LibreOffice's character shadow (an offset grey
+                // shadow without blur), instead of dropping it
+                if (nSprmId == NS_ooxml::LN_shadow_shadow)
+                    rContext->Insert(PROP_CHAR_SHADOWED, uno::Any(true));
             }
             else if (nSprmId == NS_ooxml::LN_cntxtAlts_cntxtAlts)
             {
