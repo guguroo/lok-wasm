@@ -20,6 +20,7 @@
 #pragma once
 
 #include <sal/config.h>
+#include <vcl/lowatextpaint.hxx>
 
 #include <map>
 #include <list>
@@ -252,6 +253,16 @@ struct TilingEmit
     TilingEmit()
             : m_nObject( 0 )
     {}
+};
+
+// LOWA: a pattern for text painted with vcl::lowa::TextPaint (see vcl/lowatextpaint.hxx)
+struct LowaTextPatternEmit
+{
+    sal_Int32 m_nObject = 0;
+    vcl::lowa::TextPaintFill m_aFill;
+    tools::Rectangle m_aRect; // as PDFPage::convertRect makes it
+    sal_Int32 m_nPage = 0;
+    sal_Int32 m_nImageObject = 0; // Picture: the image XObject
 };
 
 // for transparency group XObjects
@@ -778,6 +789,10 @@ private:
     std::list< GradientEmit >           m_aGradients;
     /* contains bitmap tiling patterns */
     std::vector< TilingEmit >           m_aTilings;
+    std::vector< LowaTextPatternEmit >  m_aLowaTextPatterns;
+    // LOWA: the boxes of all text portions (page, rectangle as PDFPage::convertRect makes it),
+    // to find the line a painted portion is on
+    std::vector< std::pair< sal_Int32, tools::Rectangle > > m_aLowaTextBoxes;
     std::vector< TransparencyEmit >     m_aTransparentObjects;
     /*  contains all font subsets in use */
     std::map<const vcl::font::PhysicalFontFace*, FontSubset> m_aSubsets;
@@ -899,6 +914,11 @@ private:
 
     /* writes all tilings */
     bool emitTilings();
+    /* LOWA: writes the patterns of text painted with vcl::lowa::TextPaint */
+    bool emitLowaTextPatterns();
+    /* LOWA: appends the color or the pattern of rFill (stroking or not) for text in rLogicRect */
+    void appendLowaTextFill(const vcl::lowa::TextPaintFill& rFill, const tools::Rectangle& rLogicRect,
+                            bool bStroke, OStringBuffer& rBuffer);
     /* writes all gradient patterns */
     bool emitGradients();
     /* writes a builtin font object and returns its objectid (or 0 in case of failure ) */
