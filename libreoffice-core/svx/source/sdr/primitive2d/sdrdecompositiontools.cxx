@@ -69,6 +69,7 @@
 #include <basegfx/matrix/b2dhommatrixtools.hxx>
 #include <basegfx/polygon/b2dlinegeometry.hxx>
 #include <com/sun/star/drawing/LineCap.hpp>
+#include <com/sun/star/drawing/LineDash.hpp>
 #include <tools/color.hxx>
 
 using namespace com::sun::star;
@@ -1013,7 +1014,8 @@ sal_uInt32 SlideBackgroundFillPrimitive2D::getPrimitive2DID() const
                 return std::move(rContent);
 
             sal_Int32 nWidthEmu(0), nAngle(0);
-            bool bPath(false);
+            bool bPath(false), bDash(false);
+            css::drawing::LineDash aDash;
             OUString aCompound, aJoin, aCap;
             css::uno::Sequence<double> aOffsets;
             css::uno::Sequence<sal_Int32> aColors, aTransparencies;
@@ -1028,6 +1030,7 @@ sal_uInt32 SlideBackgroundFillPrimitive2D::getPrimitive2DID() const
                 else if (rProp.Name == "Transparencies") rProp.Value >>= aTransparencies;
                 else if (rProp.Name == "Angle") rProp.Value >>= nAngle;
                 else if (rProp.Name == "Path") rProp.Value >>= bPath;
+                else if (rProp.Name == "Dash") bDash = (rProp.Value >>= aDash);
             }
             if (!aColors.hasElements() || aOffsets.getLength() != aColors.getLength())
                 return std::move(rContent);
@@ -1057,6 +1060,38 @@ sal_uInt32 SlideBackgroundFillPrimitive2D::getPrimitive2DID() const
                 {
                     basegfx::utils::closeWithGeometryChange(aPoly);
                     aOutline.setB2DPolygon(a, aPoly);
+                }
+            }
+            // dashes: cut the outline into the dashes first (relative lengths are percent of the
+            // line width, a length of 0 is the line width)
+            if (bDash)
+            {
+                const bool bRelative = aDash.Style == css::drawing::DashStyle_RECTRELATIVE
+                                       || aDash.Style == css::drawing::DashStyle_ROUNDRELATIVE;
+                const double fUnit(rObject.getSdrModelFromSdrObject().GetScaleUnit() == MapUnit::MapTwip
+                                       ? 1440.0 / 2540.0 : 1.0);
+                auto lclLen = [&](sal_Int32 n) {
+                    if (bRelative)
+                        return n > 0 ? fWidth * n / 100.0 : fWidth;
+                    return n > 0 ? n * fUnit : fWidth;
+                };
+                std::vector<double> aArray;
+                for (sal_Int16 i = 0; i < aDash.Dots; ++i)
+                {
+                    aArray.push_back(lclLen(aDash.DotLen));
+                    aArray.push_back(lclLen(aDash.Distance));
+                }
+                for (sal_Int16 i = 0; i < aDash.Dashes; ++i)
+                {
+                    aArray.push_back(lclLen(aDash.DashLen));
+                    aArray.push_back(lclLen(aDash.Distance));
+                }
+                if (!aArray.empty())
+                {
+                    basegfx::B2DPolyPolygon aDashed;
+                    for (const auto& rPoly : aOutline)
+                        basegfx::utils::applyLineDashing(rPoly, aArray, &aDashed);
+                    aOutline = aDashed;
                 }
             }
             // each stroke is made nonzero-conform and merged, so overlaps do not cancel out
