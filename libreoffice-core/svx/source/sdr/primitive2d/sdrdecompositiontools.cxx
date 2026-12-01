@@ -67,6 +67,8 @@
 #include <svx/svdmodel.hxx>
 #include <basegfx/polygon/b2dpolypolygoncutter.hxx>
 #include <basegfx/matrix/b2dhommatrixtools.hxx>
+#include <basegfx/polygon/b2dlinegeometry.hxx>
+#include <com/sun/star/drawing/LineCap.hpp>
 #include <tools/color.hxx>
 
 using namespace com::sun::star;
@@ -993,14 +995,134 @@ sal_uInt32 SlideBackgroundFillPrimitive2D::getPrimitive2DID() const
             return aRetval;
         }
 
+        Primitive2DContainer createEmbeddedLineFxPrimitive(
+            Primitive2DContainer&& rContent,
+            const SdrObject& rObject,
+            const basegfx::B2DRange& rObjectRange)
+        {
+            css::uno::Any aGrabBag;
+            rObject.GetGrabBagItem(aGrabBag);
+            css::uno::Sequence<css::beans::PropertyValue> aProps;
+            if (!(aGrabBag >>= aProps))
+                return std::move(rContent);
+            css::uno::Sequence<css::beans::PropertyValue> aFx;
+            for (const auto& rProp : aProps)
+                if (rProp.Name == "LowaLineFx")
+                    rProp.Value >>= aFx;
+            if (!aFx.hasElements())
+                return std::move(rContent);
+
+            sal_Int32 nWidthEmu(0), nAngle(0);
+            bool bPath(false);
+            OUString aCompound, aJoin, aCap;
+            css::uno::Sequence<double> aOffsets;
+            css::uno::Sequence<sal_Int32> aColors, aTransparencies;
+            for (const auto& rProp : aFx)
+            {
+                if (rProp.Name == "WidthEmu") rProp.Value >>= nWidthEmu;
+                else if (rProp.Name == "Compound") rProp.Value >>= aCompound;
+                else if (rProp.Name == "Join") rProp.Value >>= aJoin;
+                else if (rProp.Name == "Cap") rProp.Value >>= aCap;
+                else if (rProp.Name == "Offsets") rProp.Value >>= aOffsets;
+                else if (rProp.Name == "Colors") rProp.Value >>= aColors;
+                else if (rProp.Name == "Transparencies") rProp.Value >>= aTransparencies;
+                else if (rProp.Name == "Angle") rProp.Value >>= nAngle;
+                else if (rProp.Name == "Path") rProp.Value >>= bPath;
+            }
+            if (!aColors.hasElements() || aOffsets.getLength() != aColors.getLength())
+                return std::move(rContent);
+
+            const double fEmuToModel(
+                rObject.getSdrModelFromSdrObject().GetScaleUnit() == MapUnit::MapTwip
+                    ? 1.0 / 635.0 : 1.0 / 360.0);
+            // a hairline (width 0) is drawn one pixel wide by Office; use 0.75 pt
+            const double fWidth(std::max(nWidthEmu, sal_Int32(9525)) * fEmuToModel);
+            const basegfx::B2DLineJoin eJoin(aJoin == "bevel"   ? basegfx::B2DLineJoin::Bevel
+                                             : aJoin == "round" ? basegfx::B2DLineJoin::Round
+                                                                : basegfx::B2DLineJoin::Miter);
+            const css::drawing::LineCap eCap(aCap == "rnd"  ? css::drawing::LineCap_ROUND
+                                             : aCap == "sq" ? css::drawing::LineCap_SQUARE
+                                                            : css::drawing::LineCap_BUTT);
+
+            // the line's area; compound lines leave stripes out (simplified: thickThin and
+            // thinThick are drawn like dbl, three equal parts)
+            // a closed outline often comes back open with its first point repeated at the end:
+            // close it, or the ends get caps instead of a join at that corner
+            basegfx::B2DPolyPolygon aOutline(rObject.TakeXorPoly());
+            for (sal_uInt32 a = 0; a < aOutline.count(); ++a)
+            {
+                basegfx::B2DPolygon aPoly(aOutline.getB2DPolygon(a));
+                if (!aPoly.isClosed() && aPoly.count() > 2
+                    && aPoly.getB2DPoint(0).equal(aPoly.getB2DPoint(aPoly.count() - 1)))
+                {
+                    basegfx::utils::closeWithGeometryChange(aPoly);
+                    aOutline.setB2DPolygon(a, aPoly);
+                }
+            }
+            // each stroke is made nonzero-conform and merged, so overlaps do not cancel out
+            auto lcl_stroke = [&](double fFullWidth) {
+                basegfx::B2DPolyPolygon aArea;
+                for (const auto& rPoly : aOutline)
+                    aArea = basegfx::utils::solvePolygonOperationOr(
+                        aArea, basegfx::utils::createNonzeroConform(
+                                   basegfx::utils::createAreaGeometry(rPoly, fFullWidth / 2.0, eJoin, eCap)));
+                return aArea;
+            };
+            basegfx::B2DPolyPolygon aLineArea(lcl_stroke(fWidth));
+            if (aCompound == "dbl" || aCompound == "thickThin" || aCompound == "thinThick")
+                aLineArea = basegfx::utils::solvePolygonOperationDiff(aLineArea, lcl_stroke(fWidth / 3.0));
+            else if (aCompound == "tri")
+                aLineArea = basegfx::utils::solvePolygonOperationOr(
+                    basegfx::utils::solvePolygonOperationDiff(aLineArea, lcl_stroke(fWidth * 3.0 / 5.0)),
+                    lcl_stroke(fWidth / 5.0));
+            if (!aLineArea.count())
+                return std::move(rContent);
+
+            Primitive2DContainer aLine;
+            if (aColors.getLength() == 1)
+            {
+                aLine.push_back(Primitive2DReference(new PolyPolygonColorPrimitive2D(
+                    aLineArea, ::Color(ColorTransparency, aColors[0]).getBColor())));
+            }
+            else
+            {
+                basegfx::BColorStops aStops;
+                for (sal_Int32 i = 0; i < aColors.getLength(); ++i)
+                    aStops.emplace_back(std::clamp(aOffsets[i], 0.0, 1.0),
+                                        ::Color(ColorTransparency, aColors[i]).getBColor());
+                // DrawingML lin ang (clockwise from the x axis) -> LibreOffice angle
+                // (counterclockwise from top to bottom), as oox does for fills
+                const double fAngle(basegfx::deg2rad(90.0 - nAngle / 60000.0));
+                const attribute::FillGradientAttribute aGradient(
+                    bPath ? css::awt::GradientStyle_RADIAL : css::awt::GradientStyle_LINEAR,
+                    0.0, 0.5, 0.5, bPath ? 0.0 : fAngle, aStops);
+                basegfx::B2DRange aDefinition(rObjectRange);
+                aDefinition.grow(fWidth / 2.0);
+                aLine.push_back(Primitive2DReference(
+                    new PolyPolygonGradientPrimitive2D(aLineArea, aDefinition, aGradient)));
+            }
+            // one transparency for the whole line (the first stop's)
+            const double fTransparence(
+                aTransparencies.hasElements() ? std::clamp(aTransparencies[0] / 100.0, 0.0, 1.0) : 0.0);
+            if (fTransparence > 0.0)
+                aLine = Primitive2DContainer{ Primitive2DReference(
+                    new UnifiedTransparencePrimitive2D(std::move(aLine), fTransparence)) };
+
+            Primitive2DContainer aRetval(std::move(rContent));
+            aRetval.append(std::move(aLine));
+            return aRetval;
+        }
+
         Primitive2DContainer createEmbeddedDrawingMLEffectsPrimitive(
             Primitive2DContainer&& rContent,
             const SdrObject& rObject,
             const basegfx::B2DRange& rObjectRange)
         {
             return createEmbeddedReflectionPrimitive(
-                createEmbeddedInnerShadowPrimitive(std::move(rContent), rObject), rObject,
-                rObjectRange);
+                createEmbeddedLineFxPrimitive(
+                    createEmbeddedInnerShadowPrimitive(std::move(rContent), rObject), rObject,
+                    rObjectRange),
+                rObject, rObjectRange);
         }
 
         Primitive2DContainer createEmbeddedReflectionPrimitive(

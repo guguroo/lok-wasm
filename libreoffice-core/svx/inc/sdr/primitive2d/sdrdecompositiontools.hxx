@@ -97,6 +97,12 @@ namespace drawinglayer::primitive2d
             Primitive2DContainer&& rContent,
             const SdrObject& rObject);
 
+        // LOWA: the gradient / compound line kept in the grab bag ("LowaLineFx"), if any
+        Primitive2DContainer SVXCORE_DLLPUBLIC createEmbeddedLineFxPrimitive(
+            Primitive2DContainer&& rContent,
+            const SdrObject& rObject,
+            const basegfx::B2DRange& rObjectRange);
+
         // LOWA: inner shadow, then reflection
         Primitive2DContainer SVXCORE_DLLPUBLIC createEmbeddedDrawingMLEffectsPrimitive(
             Primitive2DContainer&& rContent,

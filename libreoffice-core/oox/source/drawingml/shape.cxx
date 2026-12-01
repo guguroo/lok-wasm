@@ -1370,6 +1370,87 @@ Reference< XShape > const & Shape::createAndInsert(
 
         LineProperties aLineProperties = getActualLineProperties(pTheme);
         aLineProperties.pushToPropMap( aShapeProps, rGraphicHelper, nLinePhClr, nLinePhClrTheme);
+
+        // LOWA: LibreOffice can draw neither gradient nor compound (double, triple) lines. For a
+        // custom shape without arrows or dashes, keep what svx needs to draw them in the grab bag
+        // ("LowaLineFx", put below) and hide the core line.
+        std::vector<beans::PropertyValue> aLowaLineFx;
+        if (aServiceName == "com.sun.star.drawing.CustomShape"
+            && aLineProperties.getLineStyle() == drawing::LineStyle_SOLID)
+        {
+            const sal_Int32 nCmpd = aLineProperties.moLineCompound.value_or(XML_sng);
+            const bool bCompound = nCmpd == XML_dbl || nCmpd == XML_thickThin
+                                   || nCmpd == XML_thinThick || nCmpd == XML_tri;
+            const FillProperties& rLnFill = aLineProperties.maLineFill;
+            const bool bGradient = rLnFill.moFillType.value_or(XML_TOKEN_INVALID) == XML_gradFill
+                                   && rLnFill.maGradientProps.maGradientStops.size() > 1;
+            const bool bArrows
+                = aLineProperties.maStartArrow.moArrowType.value_or(XML_none) != XML_none
+                  || aLineProperties.maEndArrow.moArrowType.value_or(XML_none) != XML_none;
+            if ((bCompound || bGradient) && !bArrows)
+            {
+                std::vector<double> aOffsets;
+                std::vector<sal_Int32> aColors;
+                std::vector<sal_Int32> aTransparencies;
+                if (bGradient)
+                {
+                    for (const auto& [fPos, rColor] : rLnFill.maGradientProps.maGradientStops)
+                    {
+                        aOffsets.push_back(fPos);
+                        aColors.push_back(sal_Int32(rColor.getColor(rGraphicHelper, nLinePhClr)));
+                        aTransparencies.push_back(rColor.getTransparency());
+                    }
+                }
+                else
+                {
+                    const Color aSolid = rLnFill.getBestSolidColor();
+                    aOffsets.push_back(0.0);
+                    aColors.push_back(sal_Int32(aSolid.getColor(rGraphicHelper, nLinePhClr)));
+                    aTransparencies.push_back(aSolid.getTransparency());
+                }
+                OUString aCmpd(u"sng"_ustr);
+                switch (nCmpd)
+                {
+                    case XML_dbl: aCmpd = u"dbl"_ustr; break;
+                    case XML_thickThin: aCmpd = u"thickThin"_ustr; break;
+                    case XML_thinThick: aCmpd = u"thinThick"_ustr; break;
+                    case XML_tri: aCmpd = u"tri"_ustr; break;
+                    default: break;
+                }
+                OUString aJoin(u"miter"_ustr); // Office draws unspecified joins sharp
+                if (aLineProperties.moLineJoint.has_value())
+                {
+                    if (aLineProperties.moLineJoint.value() == XML_bevel)
+                        aJoin = u"bevel"_ustr;
+                    else if (aLineProperties.moLineJoint.value() == XML_round)
+                        aJoin = u"round"_ustr;
+                }
+                OUString aCap(u"flat"_ustr);
+                if (aLineProperties.moLineCap.has_value())
+                {
+                    if (aLineProperties.moLineCap.value() == XML_rnd)
+                        aCap = u"rnd"_ustr;
+                    else if (aLineProperties.moLineCap.value() == XML_sq)
+                        aCap = u"sq"_ustr;
+                }
+                aLowaLineFx = {
+                    comphelper::makePropertyValue(u"WidthEmu"_ustr,
+                                                  sal_Int32(aLineProperties.getLineWidth() * 360)),
+                    comphelper::makePropertyValue(u"Compound"_ustr, aCmpd),
+                    comphelper::makePropertyValue(u"Join"_ustr, aJoin),
+                    comphelper::makePropertyValue(u"Cap"_ustr, aCap),
+                    comphelper::makePropertyValue(u"Offsets"_ustr, comphelper::containerToSequence(aOffsets)),
+                    comphelper::makePropertyValue(u"Colors"_ustr, comphelper::containerToSequence(aColors)),
+                    comphelper::makePropertyValue(u"Transparencies"_ustr,
+                                                  comphelper::containerToSequence(aTransparencies)),
+                    comphelper::makePropertyValue(u"Angle"_ustr,
+                                                  rLnFill.maGradientProps.moShadeAngle.value_or(0)),
+                    comphelper::makePropertyValue(u"Path"_ustr,
+                                                  rLnFill.maGradientProps.moGradientPath.has_value()),
+                };
+                aShapeProps.setProperty(ShapeProperty::LineStyle, drawing::LineStyle_NONE);
+            }
+        }
         EffectProperties aEffectProperties = getActualEffectProperties(pTheme);
         // TODO: use ph color when applying effect properties
         aEffectProperties.pushToPropMap( aShapeProps, rGraphicHelper );
@@ -1695,6 +1776,10 @@ Reference< XShape > const & Shape::createAndInsert(
                 }
                 putPropertyToGrabBag("EffectProperties", uno::Any(comphelper::containerToSequence(aEffects)));
             }
+
+            // LOWA: gradient / compound line (see above)
+            if (!aLowaLineFx.empty())
+                putPropertyToGrabBag(u"LowaLineFx"_ustr, uno::Any(comphelper::containerToSequence(aLowaLineFx)));
 
             // add 3D effects if any
             Sequence< PropertyValue > aCamera3DEffects = get3DProperties().getCameraAttributes();
