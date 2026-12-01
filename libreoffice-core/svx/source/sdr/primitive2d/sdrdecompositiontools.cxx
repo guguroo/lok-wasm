@@ -1113,6 +1113,75 @@ sal_uInt32 SlideBackgroundFillPrimitive2D::getPrimitive2DID() const
             return aRetval;
         }
 
+        Primitive2DContainer createEmbeddedSkewShadowPrimitive(
+            Primitive2DContainer&& rContent,
+            const SdrObject& rObject,
+            const basegfx::B2DRange& rObjectRange)
+        {
+            if (rContent.empty() || rObjectRange.isEmpty())
+                return std::move(rContent);
+            css::uno::Any aGrabBag;
+            rObject.GetGrabBagItem(aGrabBag);
+            css::uno::Sequence<css::beans::PropertyValue> aProps;
+            if (!(aGrabBag >>= aProps))
+                return std::move(rContent);
+            bool bSkew(false);
+            for (const auto& rProp : aProps)
+                if (rProp.Name == "LowaSkewShadow")
+                    rProp.Value >>= bSkew;
+            css::uno::Sequence<css::beans::PropertyValue> aAttribs;
+            ::Color aColor(COL_BLACK);
+            sal_Int32 nTransparency(60);
+            if (!bSkew || !lcl_getGrabBagEffect(rObject, u"outerShdw", aAttribs, aColor, nTransparency))
+                return std::move(rContent);
+
+            // ECMA-376 defaults of CT_OuterShadowEffect
+            sal_Int32 nBlur(0), nDist(0), nDir(0), nSx(100000), nSy(100000), nKx(0), nKy(0);
+            OUString aAlgn(u"b"_ustr);
+            for (const auto& rAttr : aAttribs)
+            {
+                if (rAttr.Name == "blurRad") rAttr.Value >>= nBlur;
+                else if (rAttr.Name == "dist") rAttr.Value >>= nDist;
+                else if (rAttr.Name == "dir") rAttr.Value >>= nDir;
+                else if (rAttr.Name == "sx") rAttr.Value >>= nSx;
+                else if (rAttr.Name == "sy") rAttr.Value >>= nSy;
+                else if (rAttr.Name == "kx") rAttr.Value >>= nKx;
+                else if (rAttr.Name == "ky") rAttr.Value >>= nKy;
+                else if (rAttr.Name == "algn") rAttr.Value >>= aAlgn;
+            }
+            const double fEmuToModel(
+                rObject.getSdrModelFromSdrObject().GetScaleUnit() == MapUnit::MapTwip
+                    ? 1.0 / 635.0 : 1.0 / 360.0);
+
+            double fAnchorX(rObjectRange.getCenterX()), fAnchorY(rObjectRange.getCenterY());
+            if (aAlgn.indexOf('l') >= 0) fAnchorX = rObjectRange.getMinX();
+            if (aAlgn.indexOf('r') >= 0) fAnchorX = rObjectRange.getMaxX();
+            if (aAlgn.startsWith("t")) fAnchorY = rObjectRange.getMinY();
+            if (aAlgn.startsWith("b")) fAnchorY = rObjectRange.getMaxY();
+
+            const double fDist(nDist * fEmuToModel);
+            const double fDirRad(basegfx::deg2rad(nDir / 60000.0));
+            basegfx::B2DHomMatrix aMatrix;
+            aMatrix.translate(-fAnchorX, -fAnchorY);
+            // Office skews first and scales the skewed shape (a flat sy keeps the full skew)
+            if (nKx)
+                aMatrix.shearX(tan(basegfx::deg2rad(nKx / 60000.0)));
+            if (nKy)
+                aMatrix.shearY(tan(basegfx::deg2rad(nKy / 60000.0)));
+            aMatrix.scale(nSx / 100000.0, nSy / 100000.0);
+            aMatrix.translate(fAnchorX + fDist * cos(fDirRad), fAnchorY + fDist * sin(fDirRad));
+
+            Primitive2DContainer aShadow{ Primitive2DReference(new ShadowPrimitive2D(
+                aMatrix, aColor.getBColor(), nBlur * fEmuToModel, Primitive2DContainer(rContent))) };
+            const double fTransparence(std::clamp(nTransparency / 100.0, 0.0, 1.0));
+            if (fTransparence > 0.0)
+                aShadow = Primitive2DContainer{ Primitive2DReference(
+                    new UnifiedTransparencePrimitive2D(std::move(aShadow), fTransparence)) };
+
+            aShadow.append(std::move(rContent));
+            return aShadow;
+        }
+
         Primitive2DContainer createEmbeddedDrawingMLEffectsPrimitive(
             Primitive2DContainer&& rContent,
             const SdrObject& rObject,
@@ -1120,8 +1189,10 @@ sal_uInt32 SlideBackgroundFillPrimitive2D::getPrimitive2DID() const
         {
             return createEmbeddedReflectionPrimitive(
                 createEmbeddedLineFxPrimitive(
-                    createEmbeddedInnerShadowPrimitive(std::move(rContent), rObject), rObject,
-                    rObjectRange),
+                    createEmbeddedInnerShadowPrimitive(
+                        createEmbeddedSkewShadowPrimitive(std::move(rContent), rObject, rObjectRange),
+                        rObject),
+                    rObject, rObjectRange),
                 rObject, rObjectRange);
         }
 

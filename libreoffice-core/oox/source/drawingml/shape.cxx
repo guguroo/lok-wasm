@@ -1455,6 +1455,29 @@ Reference< XShape > const & Shape::createAndInsert(
         // TODO: use ph color when applying effect properties
         aEffectProperties.pushToPropMap( aShapeProps, rGraphicHelper );
 
+        // LOWA: LibreOffice cannot skew a shadow (outerShdw kx/ky, the "perspective" shadows).
+        // svx draws such a shadow from the outerShdw attributes in the grab bag
+        // (EffectProperties, flagged by "LowaSkewShadow" below): hide the core shadow then.
+        bool bLowaSkewShadow(false);
+        if (aServiceName == "com.sun.star.drawing.CustomShape"
+            || aServiceName == "com.sun.star.drawing.GraphicObjectShape")
+        {
+            for (auto const& pEffect : aEffectProperties.m_Effects)
+            {
+                if (pEffect->msName != "outerShdw")
+                    continue;
+                for (const char* pName : { "kx", "ky" })
+                {
+                    auto aIt = pEffect->maAttribs.find(OUString::createFromAscii(pName));
+                    sal_Int32 nSkew(0);
+                    if (aIt != pEffect->maAttribs.end() && (aIt->second >>= nSkew) && nSkew != 0)
+                        bLowaSkewShadow = true;
+                }
+            }
+            if (bLowaSkewShadow)
+                aShapeProps.setProperty(PROP_Shadow, false);
+        }
+
         // applying autogrowheight property before setting shape size, because
         // the shape size might be changed if currently autogrowheight is true
         // we must also check that the PropertySet supports the property.
@@ -1776,6 +1799,10 @@ Reference< XShape > const & Shape::createAndInsert(
                 }
                 putPropertyToGrabBag("EffectProperties", uno::Any(comphelper::containerToSequence(aEffects)));
             }
+
+            // LOWA: skewed shadow (see above)
+            if (bLowaSkewShadow)
+                putPropertyToGrabBag(u"LowaSkewShadow"_ustr, uno::Any(true));
 
             // LOWA: gradient / compound line (see above)
             if (!aLowaLineFx.empty())

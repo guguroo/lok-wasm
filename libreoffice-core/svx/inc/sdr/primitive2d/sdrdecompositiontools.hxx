@@ -103,6 +103,12 @@ namespace drawinglayer::primitive2d
             const SdrObject& rObject,
             const basegfx::B2DRange& rObjectRange);
 
+        // LOWA: the skewed outer shadow (outerShdw with kx/ky), if the grab bag flags one
+        Primitive2DContainer SVXCORE_DLLPUBLIC createEmbeddedSkewShadowPrimitive(
+            Primitive2DContainer&& rContent,
+            const SdrObject& rObject,
+            const basegfx::B2DRange& rObjectRange);
+
         // LOWA: inner shadow, then reflection
         Primitive2DContainer SVXCORE_DLLPUBLIC createEmbeddedDrawingMLEffectsPrimitive(
             Primitive2DContainer&& rContent,
