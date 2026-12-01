@@ -75,6 +75,7 @@ void TextCharacterProperties::assignUsed( const TextCharacterProperties& rSource
     assignIfUsed( moShadowDist, rSourceProps.moShadowDist );
     assignIfUsed( moShadowDir, rSourceProps.moShadowDir );
     maShadowColor.assignIfUsed( rSourceProps.maShadowColor );
+    assignIfUsed( moReflection, rSourceProps.moReflection );
     assignIfUsed( moTextOutlineProperties, rSourceProps.moTextOutlineProperties);
 
     maTextEffectsProperties = rSourceProps.maTextEffectsProperties;

@@ -1182,6 +1182,75 @@ sal_uInt32 SlideBackgroundFillPrimitive2D::getPrimitive2DID() const
             return aShadow;
         }
 
+        Primitive2DContainer createReflectionFromAttribs(
+            const Primitive2DContainer& rContent,
+            const css::uno::Sequence<css::beans::PropertyValue>& rAttribs,
+            const basegfx::B2DRange& rRange,
+            double fEmuToModel)
+        {
+            if (rContent.empty() || rRange.isEmpty())
+                return Primitive2DContainer();
+            // ECMA-376 defaults of CT_ReflectionEffect
+            sal_Int32 nStA(100000), nStPos(0), nEndA(0), nEndPos(100000), nDist(0), nDir(0);
+            sal_Int32 nFadeDir(5400000), nSx(100000), nSy(100000);
+            OUString aAlgn(u"b"_ustr);
+            for (const auto& rAttr : rAttribs)
+            {
+                if (rAttr.Name == "stA") rAttr.Value >>= nStA;
+                else if (rAttr.Name == "stPos") rAttr.Value >>= nStPos;
+                else if (rAttr.Name == "endA") rAttr.Value >>= nEndA;
+                else if (rAttr.Name == "endPos") rAttr.Value >>= nEndPos;
+                else if (rAttr.Name == "dist") rAttr.Value >>= nDist;
+                else if (rAttr.Name == "dir") rAttr.Value >>= nDir;
+                else if (rAttr.Name == "fadeDir") rAttr.Value >>= nFadeDir;
+                else if (rAttr.Name == "sx") rAttr.Value >>= nSx;
+                else if (rAttr.Name == "sy") rAttr.Value >>= nSy;
+                else if (rAttr.Name == "algn") rAttr.Value >>= aAlgn;
+            }
+            double fAnchorX(rRange.getCenterX()), fAnchorY(rRange.getCenterY());
+            if (aAlgn.indexOf('l') >= 0) fAnchorX = rRange.getMinX();
+            if (aAlgn.indexOf('r') >= 0) fAnchorX = rRange.getMaxX();
+            if (aAlgn.startsWith("t")) fAnchorY = rRange.getMinY();
+            if (aAlgn.startsWith("b")) fAnchorY = rRange.getMaxY();
+            const double fDist(nDist * fEmuToModel);
+            const double fDirRad(basegfx::deg2rad(nDir / 60000.0));
+            basegfx::B2DHomMatrix aMatrix;
+            aMatrix.translate(-fAnchorX, -fAnchorY);
+            aMatrix.scale(nSx / 100000.0, nSy / 100000.0);
+            aMatrix.translate(fAnchorX + fDist * cos(fDirRad), fAnchorY + fDist * sin(fDirRad));
+            basegfx::B2DRange aReflectedRange(rRange);
+            aReflectedRange.transform(aMatrix);
+
+            const double fStT(1.0 - std::clamp(nStA / 100000.0, 0.0, 1.0));
+            const double fEndT(1.0 - std::clamp(nEndA / 100000.0, 0.0, 1.0));
+            double fStPos(std::clamp(nStPos / 100000.0, 0.0, 1.0));
+            double fEndPos(std::clamp(nEndPos / 100000.0, 0.0, 1.0));
+            if (fEndPos < fStPos)
+                std::swap(fStPos, fEndPos);
+            basegfx::BColorStops aStops;
+            aStops.emplace_back(0.0, basegfx::BColor(fStT, fStT, fStT));
+            if (fStPos > 0.0)
+                aStops.emplace_back(fStPos, basegfx::BColor(fStT, fStT, fStT));
+            aStops.emplace_back(fEndPos, basegfx::BColor(fEndT, fEndT, fEndT));
+            if (fEndPos < 1.0)
+                aStops.emplace_back(1.0, basegfx::BColor(fEndT, fEndT, fEndT));
+            const double fAngle(basegfx::deg2rad((5400000 - nFadeDir) / 60000.0));
+            const attribute::FillGradientAttribute aGradient(
+                css::awt::GradientStyle_LINEAR, 0.0, 0.5, 0.5, fAngle, aStops);
+            basegfx::B2DRange aMaskRange(aReflectedRange);
+            if (nFadeDir == 5400000)
+                aMaskRange = basegfx::B2DRange(
+                    aReflectedRange.getMinX(), aReflectedRange.getMinY(), aReflectedRange.getMaxX(),
+                    aReflectedRange.getMinY() + aReflectedRange.getHeight() * fEndPos);
+
+            Primitive2DContainer aMirrored{ Primitive2DReference(
+                new TransformPrimitive2D(aMatrix, Primitive2DContainer(rContent))) };
+            Primitive2DContainer aMask{ Primitive2DReference(
+                new FillGradientPrimitive2D(aMaskRange, aReflectedRange, aGradient)) };
+            return Primitive2DContainer{ Primitive2DReference(
+                new TransparencePrimitive2D(std::move(aMirrored), std::move(aMask))) };
+        }
+
         Primitive2DContainer createEmbeddedDrawingMLEffectsPrimitive(
             Primitive2DContainer&& rContent,
             const SdrObject& rObject,

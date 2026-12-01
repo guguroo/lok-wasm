@@ -1869,6 +1869,26 @@ Reference< XShape > const & Shape::createAndInsert(
                 }
             }
 
+            // LOWA: text reflection (the first run of the shape's text that has one)
+            if (mpTextBody && aServiceName == "com.sun.star.drawing.CustomShape")
+            {
+                bool bReflectionDone(false);
+                for (const auto& pPara : mpTextBody->getParagraphs())
+                {
+                    for (const auto& pRun : pPara->getRuns())
+                    {
+                        const TextCharacterProperties& rRunProps = pRun->getTextCharacterProperties();
+                        if (!rRunProps.moReflection.has_value())
+                            continue;
+                        putPropertyToGrabBag(u"LowaTextReflection"_ustr, uno::Any(rRunProps.moReflection.value()));
+                        bReflectionDone = true;
+                        break;
+                    }
+                    if (bReflectionDone)
+                        break;
+                }
+            }
+
             // LOWA: skewed shadow (see above)
             if (bLowaSkewShadow)
                 putPropertyToGrabBag(u"LowaSkewShadow"_ustr, uno::Any(true));

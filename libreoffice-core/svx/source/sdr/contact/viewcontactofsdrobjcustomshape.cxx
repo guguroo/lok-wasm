@@ -30,6 +30,7 @@
 #include <drawinglayer/primitive2d/softedgeprimitive2d.hxx>
 #include <drawinglayer/primitive2d/shadowprimitive2d.hxx>
 #include <drawinglayer/primitive2d/unifiedtransparenceprimitive2d.hxx>
+#include <drawinglayer/geometry/viewinformation2d.hxx>
 #include <basegfx/matrix/b2dhommatrixtools.hxx>
 #include <drawinglayer/attribute/sdrlineattribute.hxx>
 #include <basegfx/polygon/b2dpolygontools.hxx>
@@ -346,6 +347,35 @@ namespace sdr::contact
                                         std::move(aTextShadow), std::min(nTransparency, sal_Int32(100)) / 100.0)) };
                         aTextShadow.append(std::move(aWithTextGlow));
                         aWithTextGlow = std::move(aTextShadow);
+                    }
+                }
+
+                // LOWA: text reflection from the grab bag (LowaTextReflection): the text alone,
+                // mirrored around its own (ink) range, faded like a shape reflection
+                if (bHasText)
+                {
+                    css::uno::Any aGrabBag;
+                    GetCustomShapeObj().GetGrabBagItem(aGrabBag);
+                    css::uno::Sequence<css::beans::PropertyValue> aProps;
+                    css::uno::Sequence<css::beans::PropertyValue> aReflection;
+                    bool bFound(false);
+                    if (aGrabBag >>= aProps)
+                        for (const auto& rProp : aProps)
+                            if (rProp.Name == "LowaTextReflection")
+                                bFound = (rProp.Value >>= aReflection);
+                    if (bFound)
+                    {
+                        drawinglayer::primitive2d::Primitive2DContainer aText{
+                            drawinglayer::primitive2d::createTextPrimitive(
+                                basegfx::B2DPolyPolygon(basegfx::utils::createUnitPolygon()),
+                                aTextBoxMatrix, aAttribute.getText(),
+                                drawinglayer::attribute::SdrLineAttribute(), false, bWordWrap) };
+                        const basegfx::B2DRange aTextRange(
+                            aText.getB2DRange(drawinglayer::geometry::ViewInformation2D()));
+                        aWithTextGlow.append(drawinglayer::primitive2d::createReflectionFromAttribs(
+                            aText, aReflection, aTextRange,
+                            GetCustomShapeObj().getSdrModelFromSdrObject().GetScaleUnit() == MapUnit::MapTwip
+                                ? 1.0 / 635.0 : 1.0 / 360.0));
                     }
                 }
 
