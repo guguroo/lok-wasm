@@ -22,6 +22,7 @@
 #include <FillProperties.hxx>
 #include <UserDefinedProperties.hxx>
 #include <PropertyHelper.hxx>
+#include <LowaEffects.hxx>
 #include <ModifyListenerHelper.hxx>
 #include <com/sun/star/drawing/LineStyle.hpp>
 
@@ -43,6 +44,8 @@ namespace
             ::chart::LinePropertiesHelper::AddPropertiesToVector( aProperties );
             ::chart::FillProperties::AddPropertiesToVector( aProperties );
             ::chart::UserDefinedProperties::AddPropertiesToVector( aProperties );
+            // LOWA: DrawingML effects from the OOXML import
+            ::chart::LowaEffects::AddPropertiesToVector( aProperties );
 
             std::sort( aProperties.begin(), aProperties.end(),
                          ::chart::PropertyNameLess() );

@@ -30,6 +30,13 @@
 #include <oox/core/xmlfilterbase.hxx>
 #include <drawingml/fillproperties.hxx>
 #include <drawingml/lineproperties.hxx>
+#include "../effectproperties.hxx"
+#include <com/sun/star/beans/PropertyValue.hpp>
+#include <com/sun/star/drawing/LineStyle.hpp>
+#include <comphelper/propertyvalue.hxx>
+#include <comphelper/sequence.hxx>
+#include <oox/drawingml/drawingmltypes.hxx>
+#include <oox/drawingml/shape.hxx>
 #include <oox/drawingml/shapepropertymap.hxx>
 #include <drawingml/textbody.hxx>
 #include <drawingml/textparagraph.hxx>
@@ -612,11 +619,13 @@ public:
                             const AutoFormatEntry* pAutoFormatEntry,
                             const ObjectType eObjType );
 
-    /** Converts line formatting to the passed property set. */
+    /** Converts line formatting to the passed property set. LOWA: if pLowaEffects is passed,
+        arrows and gradient / compound lines are added to it (see chart2 LowaEffects.hxx). */
     void                convertFormatting(
                             ShapePropertyMap& rPropMap,
                             const ModelRef< Shape >& rxShapeProp,
-                            sal_Int32 nSeriesIdx );
+                            sal_Int32 nSeriesIdx,
+                            std::vector< css::beans::PropertyValue >* pLowaEffects = nullptr );
 
 private:
     LinePropertiesPtr   mxAutoLine;         /// Automatic line properties.
@@ -706,6 +715,7 @@ private:
     TextFormatter       maTextFormatter;    /// Converter for text formatting.
     ModelObjectHelper&  mrModelObjHelper;   /// Helper for named drawing formatting.
     const ObjectTypeFormatEntry& mrEntry;   /// Additional settings.
+    const GraphicHelper& mrGraphicHelper;   /// LOWA: colors of the DrawingML effects.
 };
 
 }
@@ -850,7 +860,148 @@ LineFormatter::LineFormatter( ObjectFormatterData& rData, const AutoFormatEntry*
         mxAutoLine->moLineWidth = mxAutoLine->moLineWidth.value() * pAutoFormatEntry->mnRelLineWidth / 100;
 }
 
-void LineFormatter::convertFormatting( ShapePropertyMap& rPropMap, const ModelRef< Shape >& rxShapeProp, sal_Int32 nSeriesIdx )
+namespace {
+
+/** LOWA: line end markers (a:headEnd, a:tailEnd) as explicit drawing shape properties
+    (LineStart, LineStartWidth, LineStartCenter, LineEnd, ...). chart2 has no line ends. */
+const ShapePropertyIds spnLowaArrowPropIds =
+{
+    PROP_INVALID, PROP_INVALID, PROP_INVALID, PROP_INVALID, PROP_INVALID,
+    PROP_INVALID, PROP_INVALID,
+    // explicit markers are stored under the *Name ids and renamed below
+    PROP_LineStartName, PROP_LineStartWidth, PROP_LineStartCenter, PROP_LineEndName, PROP_LineEndWidth, PROP_LineEndCenter,
+    PROP_INVALID, PROP_INVALID, PROP_INVALID, PROP_INVALID, PROP_INVALID,
+    PROP_INVALID, PROP_INVALID, PROP_INVALID, PROP_INVALID,
+    PROP_INVALID, PROP_INVALID, PROP_INVALID,
+    PROP_INVALID, PROP_INVALID,
+    PROP_INVALID, PROP_INVALID, PROP_INVALID, PROP_INVALID, PROP_INVALID
+};
+
+void lclAddLowaArrows( std::vector< css::beans::PropertyValue >& rEffects, const LineProperties& rLineProps,
+        const GraphicHelper& rGraphicHelper, ModelObjectHelper& rModelObjHelper, ::Color nPhClr )
+{
+    if( rLineProps.maStartArrow.moArrowType.value_or( XML_none ) == XML_none
+        && rLineProps.maEndArrow.moArrowType.value_or( XML_none ) == XML_none )
+        return;
+    static ShapePropertyInfo saArrowPropInfo( spnLowaArrowPropIds, false, false, false, false, false );
+    ShapePropertyMap aArrowMap( rModelObjHelper, saArrowPropInfo );
+    rLineProps.pushToPropMap( aArrowMap, rGraphicHelper, nPhClr );
+    const css::uno::Sequence< css::beans::PropertyValue > aArrowProps = aArrowMap.makePropertyValueSequence();
+    for( css::beans::PropertyValue aProp : aArrowProps )
+    {
+        if( aProp.Name == "LineStartName" )
+            aProp.Name = u"LineStart"_ustr;
+        else if( aProp.Name == "LineEndName" )
+            aProp.Name = u"LineEnd"_ustr;
+        rEffects.push_back( aProp );
+    }
+}
+
+/** LOWA: gradient and compound (double, triple) lines. LibreOffice can draw neither; like oox
+    does for custom shapes (shape.cxx), keep what svx needs in the grab bag ("LowaLineFx") and hide
+    the core line. svx draws it for chart path objects (viewcontactofsdrpathobj.cxx), with the arrows. */
+void lclAddLowaLineFx( std::vector< css::beans::PropertyValue >& rEffects, const LineProperties& rLineProps,
+        const GraphicHelper& rGraphicHelper, ::Color nPhClr )
+{
+    if( rLineProps.getLineStyle() != css::drawing::LineStyle_SOLID )
+        return;
+    const sal_Int32 nCmpd = rLineProps.moLineCompound.value_or( XML_sng );
+    const bool bCompound = nCmpd == XML_dbl || nCmpd == XML_thickThin
+                           || nCmpd == XML_thinThick || nCmpd == XML_tri;
+    const FillProperties& rLnFill = rLineProps.maLineFill;
+    const bool bGradient = rLnFill.moFillType.value_or( XML_TOKEN_INVALID ) == XML_gradFill
+                           && rLnFill.maGradientProps.maGradientStops.size() > 1;
+    if( !bCompound && !bGradient )
+        return;
+
+    std::vector< double > aOffsets;
+    std::vector< sal_Int32 > aColors;
+    std::vector< sal_Int32 > aTransparencies;
+    if( bGradient )
+    {
+        for( const auto& [fPos, rColor] : rLnFill.maGradientProps.maGradientStops )
+        {
+            aOffsets.push_back( fPos );
+            aColors.push_back( sal_Int32( rColor.getColor( rGraphicHelper, nPhClr ) ) );
+            aTransparencies.push_back( rColor.getTransparency() );
+        }
+    }
+    else
+    {
+        const Color aSolid = rLnFill.getBestSolidColor();
+        aOffsets.push_back( 0.0 );
+        aColors.push_back( sal_Int32( aSolid.getColor( rGraphicHelper, nPhClr ) ) );
+        aTransparencies.push_back( aSolid.getTransparency() );
+    }
+    OUString aCmpd( u"sng"_ustr );
+    switch( nCmpd )
+    {
+        case XML_dbl: aCmpd = u"dbl"_ustr; break;
+        case XML_thickThin: aCmpd = u"thickThin"_ustr; break;
+        case XML_thinThick: aCmpd = u"thinThick"_ustr; break;
+        case XML_tri: aCmpd = u"tri"_ustr; break;
+        default: break;
+    }
+    // Office draws chart lines with round joins unless a join is given
+    OUString aJoin( u"round"_ustr );
+    if( rLineProps.moLineJoint.has_value() )
+    {
+        if( rLineProps.moLineJoint.value() == XML_bevel )
+            aJoin = u"bevel"_ustr;
+        else if( rLineProps.moLineJoint.value() == XML_miter )
+            aJoin = u"miter"_ustr;
+    }
+    OUString aCap( u"flat"_ustr );
+    if( rLineProps.moLineCap.has_value() )
+    {
+        if( rLineProps.moLineCap.value() == XML_rnd )
+            aCap = u"rnd"_ustr;
+        else if( rLineProps.moLineCap.value() == XML_sq )
+            aCap = u"sq"_ustr;
+    }
+    const css::uno::Sequence< css::beans::PropertyValue > aLineFx{
+        comphelper::makePropertyValue( u"WidthEmu"_ustr, sal_Int32( rLineProps.getLineWidth() * 360 ) ),
+        comphelper::makePropertyValue( u"Compound"_ustr, aCmpd ),
+        comphelper::makePropertyValue( u"Join"_ustr, aJoin ),
+        comphelper::makePropertyValue( u"Cap"_ustr, aCap ),
+        comphelper::makePropertyValue( u"Offsets"_ustr, comphelper::containerToSequence( aOffsets ) ),
+        comphelper::makePropertyValue( u"Colors"_ustr, comphelper::containerToSequence( aColors ) ),
+        comphelper::makePropertyValue( u"Transparencies"_ustr, comphelper::containerToSequence( aTransparencies ) ),
+        comphelper::makePropertyValue( u"Angle"_ustr, rLnFill.maGradientProps.moShadeAngle.value_or( 0 ) ),
+        comphelper::makePropertyValue( u"Path"_ustr, rLnFill.maGradientProps.moGradientPath.has_value() ),
+    };
+    rEffects.push_back( comphelper::makePropertyValue( u"LineStyle"_ustr, css::drawing::LineStyle_NONE ) );
+    rEffects.push_back( comphelper::makePropertyValue( u"InteropGrabBag"_ustr,
+        css::uno::Sequence< css::beans::PropertyValue >{ comphelper::makePropertyValue( u"LowaLineFx"_ustr, aLineFx ) } ) );
+}
+
+/** LOWA: outer shadow, glow and soft edge of a:effectLst as drawing shape properties. */
+void lclAddLowaShapeEffects( std::vector< css::beans::PropertyValue >& rEffects, const Shape& rShape,
+        const GraphicHelper& rGraphicHelper )
+{
+    const EffectProperties& rEffectProps = rShape.getEffectProperties();
+    PropertyMap aShadowMap;
+    rEffectProps.pushToPropMap( aShadowMap, rGraphicHelper );
+    for( const css::beans::PropertyValue& rProp : aShadowMap.makePropertyValueSequence() )
+        rEffects.push_back( rProp );
+    if( rEffectProps.maGlow.moGlowRad.has_value() && rEffectProps.maGlow.moGlowRad.value() > 0 )
+    {
+        rEffects.push_back( comphelper::makePropertyValue( u"GlowEffectRadius"_ustr,
+            convertEmuToHmm( rEffectProps.maGlow.moGlowRad.value() ) ) );
+        rEffects.push_back( comphelper::makePropertyValue( u"GlowEffectColor"_ustr,
+            sal_Int32( rEffectProps.maGlow.moGlowColor.getColor( rGraphicHelper ) ) ) );
+        rEffects.push_back( comphelper::makePropertyValue( u"GlowEffectTransparency"_ustr,
+            rEffectProps.maGlow.moGlowColor.getTransparency() ) );
+    }
+    if( rEffectProps.maSoftEdge.moRad.has_value() && rEffectProps.maSoftEdge.moRad.value() > 0 )
+        rEffects.push_back( comphelper::makePropertyValue( u"SoftEdgeRadius"_ustr,
+            convertEmuToHmm( rEffectProps.maSoftEdge.moRad.value() ) ) );
+}
+
+} // namespace
+
+void LineFormatter::convertFormatting( ShapePropertyMap& rPropMap, const ModelRef< Shape >& rxShapeProp, sal_Int32 nSeriesIdx,
+        std::vector< css::beans::PropertyValue >* pLowaEffects )
 {
     LineProperties aLineProps;
     if( mxAutoLine )
@@ -858,6 +1009,12 @@ void LineFormatter::convertFormatting( ShapePropertyMap& rPropMap, const ModelRe
     if( rxShapeProp.is() )
         aLineProps.assignUsed( rxShapeProp->getLineProperties() );
     aLineProps.pushToPropMap( rPropMap, mrData.mrFilter.getGraphicHelper(), getPhColor( nSeriesIdx ) );
+    if( pLowaEffects )
+    {
+        lclAddLowaArrows( *pLowaEffects, aLineProps, mrData.mrFilter.getGraphicHelper(),
+                          mrData.maModelObjHelper, getPhColor( nSeriesIdx ) );
+        lclAddLowaLineFx( *pLowaEffects, aLineProps, mrData.mrFilter.getGraphicHelper(), getPhColor( nSeriesIdx ) );
+    }
 }
 
 FillFormatter::FillFormatter( ObjectFormatterData& rData, const AutoFormatEntry* pAutoFormatEntry, const ObjectType eObjType ) :
@@ -947,17 +1104,33 @@ ObjectTypeFormatter::ObjectTypeFormatter( ObjectFormatterData& rData, const Obje
     maFillFormatter(   rData, lclGetAutoFormatEntry( rEntry.mpAutoFills,   rChartSpace.mnStyle ), eObjType ),
     maTextFormatter(   rData, lclGetAutoTextEntry(   rEntry.mpAutoTexts,   rChartSpace.mnStyle ), rChartSpace.mxTextProp ),
     mrModelObjHelper( rData.maModelObjHelper ),
-    mrEntry( rEntry )
+    mrEntry( rEntry ),
+    mrGraphicHelper( rData.mrFilter.getGraphicHelper() )
 {
 }
 
 void ObjectTypeFormatter::convertFrameFormatting( PropertySet& rPropSet, const ModelRef< Shape >& rxShapeProp, const PictureOptionsModel* pPicOptions, sal_Int32 nSeriesIdx )
 {
+    // LOWA: only these chart2 objects have the "LowaEffects" property (chart2 LowaEffects.hxx)
+    const bool bLowaEffects = rxShapeProp.is() && (
+        mrEntry.meObjType == OBJECTTYPE_CHARTSPACE || mrEntry.meObjType == OBJECTTYPE_PLOTAREA2D
+        || mrEntry.meObjType == OBJECTTYPE_WALL || mrEntry.meObjType == OBJECTTYPE_LINEARSERIES2D
+        || mrEntry.meObjType == OBJECTTYPE_FILLEDSERIES2D );
+    std::vector< css::beans::PropertyValue > aLowaEffects;
+
     ShapePropertyMap aPropMap( mrModelObjHelper, mrEntry.mrPropInfo );
-    maLineFormatter.convertFormatting( aPropMap, rxShapeProp, nSeriesIdx );
+    maLineFormatter.convertFormatting( aPropMap, rxShapeProp, nSeriesIdx, bLowaEffects ? &aLowaEffects : nullptr );
     if( mrEntry.mbIsFrame )
         maFillFormatter.convertFormatting( aPropMap, rxShapeProp, pPicOptions, nSeriesIdx );
     rPropSet.setProperties( aPropMap );
+
+    if( bLowaEffects )
+    {
+        lclAddLowaShapeEffects( aLowaEffects, *rxShapeProp, mrGraphicHelper );
+        if( !aLowaEffects.empty() )
+            rPropSet.setProperties( css::uno::Sequence< OUString >{ u"LowaEffects"_ustr },
+                css::uno::Sequence< css::uno::Any >{ css::uno::Any( comphelper::containerToSequence( aLowaEffects ) ) } );
+    }
 }
 
 void ObjectTypeFormatter::convertTextFormatting( PropertySet& rPropSet, const ModelRef< TextBody >& rxTextProp )

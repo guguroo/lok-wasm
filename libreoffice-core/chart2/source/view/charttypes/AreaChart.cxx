@@ -394,6 +394,8 @@ bool AreaChart::impl_createLine( VDataSeries* pSeries
         PropertyMapper::setMappedProperties( *xShape
                 , pSeries->getPropertiesOfSeries()
                 , PropertyMapper::getPropertyNameMapForLineSeriesProperties() );
+        // LOWA: DrawingML shadow, glow, arrows, gradient / compound line of the series line
+        PropertyMapper::applyLowaEffects( *xShape, pSeries->getPropertiesOfSeries() );
         //because of this name this line will be used for marking
         ::chart::ShapeFactory::setShapeName(xShape, "MarkHandles");
     }
@@ -470,6 +472,9 @@ bool AreaChart::impl_createArea( VDataSeries* pSeries
     PropertyMapper::setMappedProperties( *xShape
                 , pSeries->getPropertiesOfSeries()
                 , PropertyMapper::getPropertyNameMapForFilledSeriesProperties() );
+    // LOWA: DrawingML effects of the area series
+    if( m_nDimension != 3 )
+        PropertyMapper::applyLowaEffects( *xShape, pSeries->getPropertiesOfSeries() );
     //because of this name this line will be used for marking
     ::chart::ShapeFactory::setShapeName(xShape, "MarkHandles");
     return true;

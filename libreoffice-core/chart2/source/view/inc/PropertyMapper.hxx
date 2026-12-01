@@ -55,6 +55,13 @@ public:
         , const css::uno::Reference< css::beans::XPropertySet >& xSource
         , const tPropertyNameMap& rMap );
 
+    /** LOWA: set the DrawingML effects that the OOXML import kept in the model object's
+        "LowaEffects" property (shadow, glow, soft edge, arrows, gradient / compound line;
+        see LowaEffects.hxx) on the shape. Call it after the shape got its mapped properties. */
+    static void applyLowaEffects(
+          SvxShape& rTarget
+        , const css::uno::Reference< css::beans::XPropertySet >& xSource );
+
     /**
      * Fetch property values from the source object and map it to the
      * destination container.  Only those properties that are explicitly set

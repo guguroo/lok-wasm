@@ -1783,14 +1783,15 @@ bool VSeriesPlotter::isExpandIfValuesCloseToBorder( sal_Int32 nDimensionIndex )
 
 bool VSeriesPlotter::isExpandWideValuesToZero( sal_Int32 nDimensionIndex )
 {
-    // default implementation: only for Y axis
-    return nDimensionIndex == 1;
+    // LOWA: like Excel, also for a value X axis (XY scatter, bubble): data 1..4 gives an axis 0..5,
+    // not 0.5..4.5 (lowa-poc EXP-20261201-chart2). Upstream: only for Y axis
+    return lcl_isValueAxis( nDimensionIndex, m_bCategoryXAxis );
 }
 
 bool VSeriesPlotter::isExpandNarrowValuesTowardZero( sal_Int32 nDimensionIndex )
 {
-    // default implementation: only for Y axis
-    return nDimensionIndex == 1;
+    // LOWA: like Excel, also for a value X axis. Upstream: only for Y axis
+    return lcl_isValueAxis( nDimensionIndex, m_bCategoryXAxis );
 }
 
 bool VSeriesPlotter::isSeparateStackingForDifferentSigns( sal_Int32 nDimensionIndex )

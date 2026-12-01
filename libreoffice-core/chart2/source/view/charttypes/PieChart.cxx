@@ -310,6 +310,9 @@ rtl::Reference<SvxShape> PieChart::createDataPoint(
             , aOffset, B3DHomMatrixToHomogenMatrix( m_pPosHelper->getUnitCartesianToScene() ) );
     }
     PropertyMapper::setMappedProperties( *xShape, xObjectProperties, PropertyMapper::getPropertyNameMapForFilledSeriesProperties() );
+    // LOWA: DrawingML shadow, glow, soft edge, gradient / compound outline of the pie segment
+    if( m_nDimension != 3 )
+        PropertyMapper::applyLowaEffects( *xShape, xObjectProperties );
     return xShape;
 }
 

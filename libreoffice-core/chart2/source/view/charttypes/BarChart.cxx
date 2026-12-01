@@ -910,6 +910,8 @@ void BarChart::doXSlot(
                     pPosHelper->transformScaledLogicToScene( aPoly );
                     xShape = ShapeFactory::createArea2D( xSeriesGroupShape_Shapes, aPoly );
                     PropertyMapper::setMappedProperties( *xShape, xDataPointProperties, PropertyMapper::getPropertyNameMapForFilledSeriesProperties() );
+                    // LOWA: DrawingML shadow, glow, soft edge, gradient / compound outline of the bar
+                    PropertyMapper::applyLowaEffects( *xShape, xDataPointProperties );
                 }
 
                 if(bHasFillColorMapping)

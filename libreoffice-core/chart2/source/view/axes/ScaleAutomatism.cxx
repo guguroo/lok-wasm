@@ -42,7 +42,8 @@ const sal_Int32 MAXIMUM_SUB_INCREMENT_COUNT = 100;
 
 static sal_Int32 lcl_getMaximumAutoIncrementCount( sal_Int32 nAxisType )
 {
-    sal_Int32 nMaximumAutoIncrementCount = 10;
+    // LOWA: Excel allows up to 15 main intervals on a value axis (lowa-poc EXP-20261201-chart2). Upstream: 10
+    sal_Int32 nMaximumAutoIncrementCount = 15;
     if( nAxisType==AxisType::DATE )
         nMaximumAutoIncrementCount = MAXIMUM_MANUAL_INCREMENT_COUNT;
     return nMaximumAutoIncrementCount;
@@ -918,6 +919,27 @@ void ScaleAutomatism::calculateExplicitIncrementAndScaleForLinear(
         double fAxisMinimum = fTempMinimum;
         double fAxisMaximum = fTempMaximum;
 
+        // LOWA: on a 2D value axis, add space the way Excel does (lowa-poc EXP-20261201-chart2, matched on 42 axes):
+        // a negative minimum moves down by 5% of the data range, a positive maximum moves up by 5% of the
+        // range from that minimum, and then both are rounded outward to the interval. Upstream added one
+        // more interval when a value was within 1/21 of the rounded border.
+        if( m_bExpandIfValuesCloseToBorder && m_bExpandBorderToIncrementRhythm )
+        {
+            double fPaddedMinimum = fTempMinimum;
+            if( bAutoMinimum && fTempMinimum < 0.0 )
+                fPaddedMinimum = fTempMinimum - (fTempMaximum - fTempMinimum) * 0.05;
+            if( bAutoMinimum )
+                fAxisMinimum = EquidistantTickFactory::getMinimumAtIncrement( fPaddedMinimum, rExplicitIncrement );
+            if( bAutoMaximum )
+            {
+                double fPaddedMaximum = fTempMaximum;
+                if( fTempMaximum > 0.0 )
+                    fPaddedMaximum = fTempMaximum + (fTempMaximum - fPaddedMinimum) * 0.05;
+                fAxisMaximum = EquidistantTickFactory::getMaximumAtIncrement( fPaddedMaximum, rExplicitIncrement );
+            }
+        }
+        else
+        {
         // round to entire multiples of the distance and add additional space
         if( bAutoMinimum )
         {
@@ -938,6 +960,7 @@ void ScaleAutomatism::calculateExplicitIncrementAndScaleForLinear(
             if( m_bExpandIfValuesCloseToBorder )
                 if( (fAxisMaximum != 0.0) && ((fSourceMaximum - fAxisMinimum) / (fAxisMaximum - fAxisMinimum) > 20.0 / 21.0) )
                     fAxisMaximum += rExplicitIncrement.Distance;
+        }
         }
 
         // set the resulting limits (swap back to negative range if needed)

@@ -18,6 +18,9 @@
  */
 
 #include <PropertyMapper.hxx>
+#include <LowaEffects.hxx>
+#include <com/sun/star/beans/PropertyValue.hpp>
+#include <com/sun/star/beans/XPropertySetInfo.hpp>
 #include <unonames.hxx>
 
 #include <com/sun/star/beans/XMultiPropertySet.hpp>
@@ -82,6 +85,38 @@ void PropertyMapper::setMappedProperties(
     catch( const uno::Exception& )
     {
         TOOLS_WARN_EXCEPTION("chart2", "" ); //if this occurs more often think of removing the XMultiPropertySet completely for better performance
+    }
+}
+
+void PropertyMapper::applyLowaEffects(
+          SvxShape& rTarget
+        , const uno::Reference< beans::XPropertySet >& xSource )
+{
+    if( !xSource.is() )
+        return;
+    uno::Sequence< beans::PropertyValue > aEffects;
+    try
+    {
+        uno::Reference< beans::XPropertySetInfo > xInfo( xSource->getPropertySetInfo() );
+        if( !xInfo.is() || !xInfo->hasPropertyByName( LowaEffects::PROPERTY_NAME ) )
+            return;
+        xSource->getPropertyValue( LowaEffects::PROPERTY_NAME ) >>= aEffects;
+    }
+    catch( const uno::Exception& )
+    {
+        return;
+    }
+    // one by one: a property the shape does not know must not stop the others
+    for( const beans::PropertyValue& rEffect : aEffects )
+    {
+        try
+        {
+            rTarget.setPropertyValue( rEffect.Name, rEffect.Value );
+        }
+        catch( const uno::Exception& )
+        {
+            TOOLS_WARN_EXCEPTION("chart2", "LOWA effect " << rEffect.Name );
+        }
     }
 }
 

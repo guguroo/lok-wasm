@@ -1290,8 +1290,11 @@ void formatPage(
         tAnySequence aValues;
         PropertyMapper::getMultiPropertyListsFromValueMap( aNames, aValues, aNameValueMap );
 
-        ShapeFactory::createRectangle(
+        rtl::Reference<SvxShapeRect> xPageShape = ShapeFactory::createRectangle(
             xTarget, rPageSize, awt::Point(0, 0), aNames, aValues);
+        // LOWA: DrawingML effects of the chart area
+        if( xPageShape.is() )
+            PropertyMapper::applyLowaEffects( *xPageShape, xModelPage );
     }
     catch( const uno::Exception & )
     {

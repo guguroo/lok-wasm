@@ -156,7 +156,11 @@ void VDiagram::createShapes_2d()
             {
                 uno::Reference< beans::XPropertySet > xWallProp( m_xDiagram->getWall());
                 if( xWallProp.is())
+                {
                     PropertyMapper::setMappedProperties( *m_xWall2D, xWallProp, PropertyMapper::getPropertyNameMapForFillAndLineProperties() );
+                    // LOWA: DrawingML effects of the plot area
+                    PropertyMapper::applyLowaEffects( *m_xWall2D, xWallProp );
+                }
             }
             if( !bAddFloorAndWall )
             {

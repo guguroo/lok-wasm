@@ -18,6 +18,7 @@
  */
 
 #include "DataPointProperties.hxx"
+#include <LowaEffects.hxx>
 #include <LinePropertiesHelper.hxx>
 #include <FillProperties.hxx>
 #include <unonames.hxx>
@@ -47,6 +48,9 @@ namespace chart
 void DataPointProperties::AddPropertiesToVector(
     std::vector< Property > & rOutProperties )
 {
+    // LOWA: DrawingML effects from the OOXML import (shadow, glow, soft edge, arrows, line fx)
+    ::chart::LowaEffects::AddPropertiesToVector( rOutProperties );
+
     // DataPointProperties
 
     // Common

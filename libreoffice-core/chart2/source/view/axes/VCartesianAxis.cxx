@@ -1600,8 +1600,9 @@ sal_Int32 VCartesianAxis::estimateMaximumAutoMainIncrementCount()
         }
     }
     //for horizontal axis:
-    if( (m_nDimensionIndex == 0 && !m_aAxisProperties.m_bSwapXAndY)
-        || (m_nDimensionIndex == 1 && m_aAxisProperties.m_bSwapXAndY) )
+    const bool bHorizontal = (m_nDimensionIndex == 0 && !m_aAxisProperties.m_bSwapXAndY)
+        || (m_nDimensionIndex == 1 && m_aAxisProperties.m_bSwapXAndY);
+    if( bHorizontal )
     {
         nTotalAvailable = nMaxWidth;
         nSingleNeeded = m_nMaximumTextWidthSoFar;
@@ -1609,6 +1610,21 @@ sal_Int32 VCartesianAxis::estimateMaximumAutoMainIncrementCount()
 
     if( nSingleNeeded>0 )
         nRet = nTotalAvailable/nSingleNeeded;
+
+    // LOWA: on a value axis, count the intervals the way Excel does (lowa-poc EXP-20261201-chart2, measured with
+    // label sizes 8-18pt): an interval must be at least 3.56 x the label font size long on a horizontal axis and
+    // max(17.3pt, 1.2 x the font size) on a vertical one; 6 intervals are always allowed and 15 at most.
+    // Upstream divided the axis length by the widest (or tallest) label, which was too fine horizontally.
+    if( m_aAxisProperties.m_nAxisType == css::chart2::AxisType::REALNUMBER && !m_bUseTextLabels
+        && m_aAxisProperties.m_xAxisModel.is() )
+    {
+        float fCharHeight = 10.0f;
+        m_aAxisProperties.m_xAxisModel->getPropertyValue( u"CharHeight"_ustr ) >>= fCharHeight;
+        const double fIntervalPt = bHorizontal ? 3.56 * fCharHeight : std::max( 17.3, 1.2 * fCharHeight );
+        // axis length is in 1/100 mm
+        const double fAvailablePt = nTotalAvailable * 72.0 / 2540.0;
+        nRet = std::clamp<sal_Int32>( static_cast<sal_Int32>( fAvailablePt / fIntervalPt ), 6, 15 );
+    }
 
     if ( nMaxSameLabel > 0 )
     {

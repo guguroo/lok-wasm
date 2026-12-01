@@ -38,6 +38,8 @@
 #include <comphelper/sequence.hxx>
 #include <osl/diagnose.h>
 #include <drawingml/lineproperties.hxx>
+#include <oox/drawingml/drawingmltypes.hxx>
+#include <tools/color.hxx>
 #include <drawingml/chart/seriesconverter.hxx>
 #include <drawingml/chart/typegroupmodel.hxx>
 #include <oox/core/xmlfilterbase.hxx>
@@ -518,6 +520,22 @@ void TypeGroupConverter::convertMarker( PropertySet& rPropSet, sal_Int32 nOoxSym
         }
         else
             rPropSet.setProperty(PROP_Color, aSymbol.FillColor);
+
+        // LOWA: Office draws the marker outline (c:marker/c:spPr/a:ln, 0.75pt by default) outside the
+        // c:size square, but chart2::Symbol has no outline width and draws a hairline. Add the outline
+        // width to the size and use the outline colour for the border, so a marker whose outline and
+        // fill have the same colour (Excel's default) looks as large as in Office (lowa-poc EXP-20261201-chart1).
+        const LineProperties& rMarkerLine = xShapeProps->getLineProperties();
+        if( rMarkerLine.maLineFill.moFillType.value_or( XML_TOKEN_INVALID ) == XML_solidFill
+            && rMarkerLine.maLineFill.maFillColor.isUsed() && rMarkerLine.moLineWidth.has_value() )
+        {
+            ::Color nLineColor = rMarkerLine.maLineFill.maFillColor.getColor( getFilter().getGraphicHelper() );
+            if( nLineColor != COL_TRANSPARENT )
+            {
+                aSymbol.BorderColor = sal_Int32( nLineColor );
+                aSymbol.Size.Width = aSymbol.Size.Height = nSize + convertEmuToHmm( *rMarkerLine.moLineWidth );
+            }
+        }
     }
 
     // set the property

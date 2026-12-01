@@ -26,6 +26,7 @@
 #include <svx/svdmodel.hxx>
 #include <vcl/canvastools.hxx>
 #include <svx/sdmetitm.hxx>
+#include <sdr/primitive2d/sdrdecompositiontools.hxx>
 
 namespace sdr::contact {
 
@@ -68,6 +69,30 @@ void ViewContactOfSdrRectObj::createViewIndependentPrimitive2DSequence(drawingla
 
     // #i105856# use knowledge about pickthrough from the model
     const bool bPickThroughTransparentTextFrames(GetRectObj().getSdrModelFromSdrObject().IsPickThroughTransparentTextFrames());
+
+    // LOWA: glow and soft edge (DrawingML effects of the OOXML chart area and plot area, set by
+    // chart2 PropertyMapper::applyLowaEffects), which SdrRectanglePrimitive2D does not draw. Only for
+    // rectangles without text; the shadow then is the shadow of the glow.
+    const sal_Int32 nSoftEdgeRadius(aAttribute.getSoftEdgeRadius());
+    const bool bGlow(!aAttribute.getGlow().isDefault());
+    if ((nSoftEdgeRadius > 0 || bGlow) && !GetRectObj().HasText())
+    {
+        using namespace drawinglayer::primitive2d;
+        const drawinglayer::attribute::SdrLineFillEffectsTextAttribute aAttributeNoShadow(
+            createNewSdrLineFillEffectsTextAttribute(rItemSet, GetRectObj().getText(0), false, true));
+        Primitive2DContainer aContent{ Primitive2DReference(new SdrRectanglePrimitive2D(
+            aObjectMatrix, aAttributeNoShadow, fCornerRadiusX, fCornerRadiusY,
+            GetRectObj().IsTextFrame() && !bPickThroughTransparentTextFrames)) };
+        if (nSoftEdgeRadius > 0)
+            aContent = createEmbeddedSoftEdgePrimitive(std::move(aContent), nSoftEdgeRadius);
+        if (bGlow)
+            aContent = createEmbeddedGlowPrimitive(std::move(aContent), aAttribute.getGlow());
+        if (!aAttribute.getShadow().isDefault())
+            aContent = createEmbeddedShadowPrimitive(std::move(aContent), aAttribute.getShadow());
+        for (auto& rPrimitive : aContent)
+            rVisitor.visit(rPrimitive);
+        return;
+    }
 
     // create primitive. Always create primitives to allow the decomposition of
     // SdrRectanglePrimitive2D to create needed invisible elements for HitTest and/or BoundRect
