@@ -46,6 +46,15 @@ lists every change (22 files). In short:
 - `filter/source/config/cache/typedetection.cxx`: type-detection diagnostics, only active when the
   `LOWA_DIAG` environment variable is set.
 
+**Closer to Office for DrawingML fills** (docx, xlsx and pptx alike; compared with the PDFs that Word, Excel and PowerPoint write)
+- `oox/inc/drawingml/presetpatterns.hxx`, `oox/source/drawingml/fillproperties.cxx`: preset pattern fills use Office's
+  8x8 motifs (all 54) tiled at Office's cell size, instead of LibreOffice hatches.
+- `oox/source/drawingml/fillproperties.cxx`: path gradients whose focus is not the centre (PowerPoint "from corner")
+  are drawn into a bitmap as DrawingML defines them; LibreOffice's rectangular gradient only filled a quarter.
+  Two-stop gradients get extra stops so colours blend in linear light with a smoothstep, as Office does.
+- `oox/source/drawingml/textcharacterproperties*.cxx`: a text run's outer shadow (`a:effectLst/a:outerShdw`) becomes
+  LibreOffice's character shadow (no blur, colour or distance).
+
 **Build configuration** (not LibreOffice source)
 - `distro-configs/CPWASM-LOKit.conf`: build Calc as well (upstream only builds Writer), `--disable-werror`.
 - `config_host.mk.in`: include Impress/Draw and Canvas modules in the build (needed for pptx).
