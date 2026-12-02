@@ -312,7 +312,24 @@ rtl::Reference<SvxShape> PieChart::createDataPoint(
     PropertyMapper::setMappedProperties( *xShape, xObjectProperties, PropertyMapper::getPropertyNameMapForFilledSeriesProperties() );
     // LOWA: DrawingML shadow, glow, soft edge, gradient / compound outline of the pie segment
     if( m_nDimension != 3 )
-        PropertyMapper::applyLowaEffects( *xShape, xObjectProperties );
+    {
+        if( PropertyMapper::hasLowaBehindEffects( xObjectProperties ) )
+        {
+            // Office draws the shadow and glow of a segment below all segments, so that they
+            // show only outside the pie. Draw them on a copy of the segment that goes to the
+            // bottom of the series group; the copy itself is hidden by the segments.
+            rtl::Reference<SvxShape> xBehind = ShapeFactory::createPieSegment2D( xTarget
+                , fStartAngle, fWidthAngle
+                , fExplodedInnerRadius, fExplodedOuterRadius
+                , aOffset, B3DHomMatrixToHomogenMatrix( m_pPosHelper->getUnitCartesianToScene() ) );
+            PropertyMapper::setMappedProperties( *xBehind, xObjectProperties, PropertyMapper::getPropertyNameMapForFilledSeriesProperties() );
+            PropertyMapper::applyLowaEffects( *xBehind, xObjectProperties, LowaEffectParts::Behind );
+            xBehind->setPropertyValue( u"ZOrder"_ustr, uno::Any( sal_Int32(0) ) );
+            PropertyMapper::applyLowaEffects( *xShape, xObjectProperties, LowaEffectParts::Front );
+        }
+        else
+            PropertyMapper::applyLowaEffects( *xShape, xObjectProperties );
+    }
     return xShape;
 }
 

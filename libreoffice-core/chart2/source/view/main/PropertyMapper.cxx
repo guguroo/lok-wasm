@@ -19,6 +19,7 @@
 
 #include <PropertyMapper.hxx>
 #include <LowaEffects.hxx>
+#include <o3tl/string_view.hxx>
 #include <com/sun/star/beans/PropertyValue.hpp>
 #include <com/sun/star/beans/XPropertySetInfo.hpp>
 #include <unonames.hxx>
@@ -88,27 +89,63 @@ void PropertyMapper::setMappedProperties(
     }
 }
 
-void PropertyMapper::applyLowaEffects(
-          SvxShape& rTarget
-        , const uno::Reference< beans::XPropertySet >& xSource )
+namespace
 {
-    if( !xSource.is() )
-        return;
+uno::Sequence< beans::PropertyValue > lcl_getLowaEffects( const uno::Reference< beans::XPropertySet >& xSource )
+{
     uno::Sequence< beans::PropertyValue > aEffects;
+    if( !xSource.is() )
+        return aEffects;
     try
     {
         uno::Reference< beans::XPropertySetInfo > xInfo( xSource->getPropertySetInfo() );
-        if( !xInfo.is() || !xInfo->hasPropertyByName( LowaEffects::PROPERTY_NAME ) )
-            return;
-        xSource->getPropertyValue( LowaEffects::PROPERTY_NAME ) >>= aEffects;
+        if( xInfo.is() && xInfo->hasPropertyByName( LowaEffects::PROPERTY_NAME ) )
+            xSource->getPropertyValue( LowaEffects::PROPERTY_NAME ) >>= aEffects;
     }
     catch( const uno::Exception& )
     {
-        return;
     }
+    return aEffects;
+}
+
+bool lcl_isShadowEffect( std::u16string_view rName )
+{
+    return o3tl::starts_with( rName, u"Shadow" );
+}
+
+bool lcl_isGlowEffect( std::u16string_view rName )
+{
+    return o3tl::starts_with( rName, u"GlowEffect" );
+}
+}
+
+bool PropertyMapper::hasLowaBehindEffects( const uno::Reference< beans::XPropertySet >& xSource )
+{
+    for( const beans::PropertyValue& rEffect : lcl_getLowaEffects( xSource ) )
+    {
+        if( rEffect.Name == "Shadow" && rEffect.Value == uno::Any( true ) )
+            return true;
+        sal_Int32 nRadius = 0;
+        if( rEffect.Name == "GlowEffectRadius" && ( rEffect.Value >>= nRadius ) && nRadius > 0 )
+            return true;
+    }
+    return false;
+}
+
+void PropertyMapper::applyLowaEffects(
+          SvxShape& rTarget
+        , const uno::Reference< beans::XPropertySet >& xSource
+        , LowaEffectParts eParts )
+{
+    const uno::Sequence< beans::PropertyValue > aEffects( lcl_getLowaEffects( xSource ) );
     // one by one: a property the shape does not know must not stop the others
     for( const beans::PropertyValue& rEffect : aEffects )
     {
+        const bool bBehind = lcl_isShadowEffect( rEffect.Name ) || lcl_isGlowEffect( rEffect.Name );
+        if( ( eParts == LowaEffectParts::Behind && !bBehind )
+            || ( eParts == LowaEffectParts::Front && bBehind )
+            || ( eParts == LowaEffectParts::NoGlow && lcl_isGlowEffect( rEffect.Name ) ) )
+            continue;
         try
         {
             rTarget.setPropertyValue( rEffect.Name, rEffect.Value );

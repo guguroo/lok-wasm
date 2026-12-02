@@ -42,6 +42,13 @@ typedef css::uno::Sequence< css::uno::Any > tAnySequence;
  * shape objects (those whose service names begin with
  * com.sun.star.drawing.).
  */
+/** LOWA: which of the "LowaEffects" to set on a shape.
+    Behind: only shadow and glow (for a copy drawn below the other shapes, so that a pie
+    segment's shadow and glow do not fall on its neighbours, as in Office).
+    Front: all but shadow and glow. NoGlow: all but glow (Office clips the chart area's glow
+    to the chart frame, where nothing of it but anti-aliasing is left). */
+enum class LowaEffectParts { All, Behind, Front, NoGlow };
+
 class PropertyMapper
 {
 public:
@@ -60,7 +67,13 @@ public:
         see LowaEffects.hxx) on the shape. Call it after the shape got its mapped properties. */
     static void applyLowaEffects(
           SvxShape& rTarget
-        , const css::uno::Reference< css::beans::XPropertySet >& xSource );
+        , const css::uno::Reference< css::beans::XPropertySet >& xSource
+        , LowaEffectParts eParts = LowaEffectParts::All );
+
+    /** LOWA: whether the "LowaEffects" property has a shadow or a glow (the parts that Office
+        draws below all the shapes of a pie, see LowaEffectParts::Behind). */
+    static bool hasLowaBehindEffects(
+          const css::uno::Reference< css::beans::XPropertySet >& xSource );
 
     /**
      * Fetch property values from the source object and map it to the
