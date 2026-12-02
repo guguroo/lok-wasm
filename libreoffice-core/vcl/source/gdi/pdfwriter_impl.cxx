@@ -20,6 +20,8 @@
 #include <basegfx/polygon/b2dpolygonclipper.hxx>
 #include <basegfx/matrix/b2dhommatrixtools.hxx>
 #include <sal/config.h>
+
+#include <cmath>
 #include <config_crypto.h>
 
 #include <sal/types.h>
@@ -2264,18 +2266,35 @@ void PDFWriterImpl::drawLowaTextEffects(SalLayout& rLayout, const vcl::lowa::Tex
     // points -> logic units
     const double fPt = std::abs(OutputDevice::LogicToLogic(Point(1000, 0), MapMode(MapUnit::MapPoint), GetMapMode()).X()) / 1000.0;
 
-    // one soft layer stack: the shape filled, then strokes of growing width, each faint, so the
-    // overlaps add up to the opacity in the middle and fade out to the radius
-    auto lclSoft = [&](const basegfx::B2DPolyPolygon& rShape, const Color& rColor, double fAlpha, double fRadius) {
-        constexpr int nLayers = 6;
+    // one soft layer stack, as Word draws it: the coverage fades out like a blurred edge (a normal
+    // distribution around fCenter outside the outline, of width fSigma). Layer k is the shape grown
+    // by d_k (filled and stroked 2 d_k wide); the alphas are chosen from the outside in so that the
+    // layers add up to the target in each band (EXP-fx16)
+    auto lclSoft = [&](const basegfx::B2DPolyPolygon& rShape, const Color& rColor, double fAlpha,
+                       double fCenter, double fSigma) {
+        constexpr int nLayers = 10;
+        const double fA(std::clamp(fAlpha, 0.0, 1.0));
+        fSigma = std::max(fSigma, 0.1 * fPt);
+        const double fMax(std::max(fCenter + 2.5 * fSigma, 0.5 * fPt));
+        auto lclTarget = [&](double fDist) {
+            return fA * 0.5 * std::erfc((fDist - fCenter) / (fSigma * M_SQRT2));
+        };
         basegfx::B2DRange aBox(rShape.getB2DRange());
-        aBox.grow(fRadius + 1.0);
+        aBox.grow(fMax + 1.0);
         const tools::Rectangle aBound(Point(basegfx::fround(aBox.getMinX()), basegfx::fround(aBox.getMinY())),
                                       Point(basegfx::fround(aBox.getMaxX()), basegfx::fround(aBox.getMaxY())));
-        const double fLayer = 1.0 - std::pow(1.0 - std::clamp(fAlpha, 0.0, 1.0), 1.0 / nLayers);
-        for (int i = nLayers; i >= 1; --i)
+        // P_k = 1 - target of band k; band 0 is inside the outline
+        double fOuter(1.0); // the product of (1 - alpha) of the layers outside
+        for (int k = nLayers; k >= 0; --k)
         {
-            const double fWidth = fRadius <= 0.0 ? 0.0 : 2.0 * fRadius * i / nLayers;
+            const double fBandMid(k == 0 ? -fSigma : fMax * (k - 0.5) / nLayers);
+            const double fP(std::max(1.0 - lclTarget(fBandMid), 0.0));
+            const double fLayer(fOuter > 0.0 ? std::clamp(1.0 - fP / fOuter, 0.0, 1.0) : 0.0);
+            fOuter = fP;
+            const sal_uInt32 nTransparency(std::lround((1.0 - fLayer) * 100.0));
+            if (nTransparency >= 100)
+                continue;
+            const double fWidth(2.0 * fMax * k / nLayers);
             beginTransparencyGroup();
             push(PushFlags::LINECOLOR | PushFlags::FILLCOLOR);
             setLineColor(COL_TRANSPARENT);
@@ -2290,9 +2309,11 @@ void PDFWriterImpl::drawLowaTextEffects(SalLayout& rLayout, const vcl::lowa::Tex
                     drawPolyLine(tools::Polygon(rPoly), aLine);
             }
             pop();
-            endTransparencyGroup(aBound, sal_uInt32(std::lround((1.0 - fLayer) * 100.0)));
+            endTransparencyGroup(aBound, nTransparency);
         }
     };
+    // the size of the text in points: Word spreads the glow and the shadow less on small text
+    const double fSizePt(std::max(1.0, m_aCurrentPDFState.m_aFont.GetFontHeight() / fPt));
 
     if (rFx.mbShadow)
     {
@@ -2300,10 +2321,15 @@ void PDFWriterImpl::drawLowaTextEffects(SalLayout& rLayout, const vcl::lowa::Tex
         basegfx::B2DPolyPolygon aShadow(aText);
         aShadow.transform(basegfx::utils::createTranslateB2DHomMatrix(
             rFx.mfShadowDist * fPt * std::cos(fRad), rFx.mfShadowDist * fPt * std::sin(fRad)));
-        lclSoft(aShadow, rFx.maShadowColor, rFx.mfShadowAlpha, rFx.mfShadowBlur * fPt / 2.0);
+        const double fScale(std::min(1.0, std::pow(fSizePt / 120.0, 0.55)));
+        lclSoft(aShadow, rFx.maShadowColor, rFx.mfShadowAlpha, 0.0, 0.42 * rFx.mfShadowBlur * fScale * fPt);
     }
     if (rFx.mfGlowRadius > 0.0)
-        lclSoft(aText, rFx.maGlowColor, rFx.mfGlowAlpha, rFx.mfGlowRadius * fPt);
+    {
+        const double fScale(std::min(1.0, std::pow(fSizePt / 72.0, 0.65)));
+        lclSoft(aText, rFx.maGlowColor, rFx.mfGlowAlpha, 0.43 * rFx.mfGlowRadius * fScale * fPt,
+                0.2 * rFx.mfGlowRadius * fScale * fPt);
+    }
     if (rFx.mbReflection)
     {
         // mirrored around the baseline, as Word does (not around the bottom of the descenders),
