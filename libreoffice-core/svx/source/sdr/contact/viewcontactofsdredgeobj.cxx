@@ -23,6 +23,8 @@
 #include <sdr/primitive2d/sdrattributecreator.hxx>
 #include <sdr/primitive2d/sdrconnectorprimitive2d.hxx>
 #include <osl/diagnose.h>
+#include <sdr/primitive2d/sdrdecompositiontools.hxx>
+#include <vcl/canvastools.hxx>
 
 
 namespace sdr::contact
@@ -58,7 +60,10 @@ namespace sdr::contact
                     aAttribute,
                     std::move(aEdgeTrack)));
 
-            rVisitor.visit(xReference);
+            // LOWA: a DrawingML gradient or compound line (LowaLineFx in the grab bag)
+            rVisitor.visit(drawinglayer::primitive2d::createEmbeddedLineFxPrimitive(
+                drawinglayer::primitive2d::Primitive2DContainer{ xReference }, GetEdgeObj(),
+                vcl::unotools::b2DRectangleFromRectangle(GetEdgeObj().GetSnapRect())));
         }
 
 } // end of namespace

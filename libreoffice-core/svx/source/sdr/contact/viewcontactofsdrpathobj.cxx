@@ -28,6 +28,7 @@
 #include <osl/diagnose.h>
 #include <unotools/configmgr.hxx>
 #include <vcl/canvastools.hxx>
+#include <sdr/primitive2d/sdrdecompositiontools.hxx>
 
 namespace sdr::contact
 {
@@ -160,7 +161,10 @@ namespace sdr::contact
                     std::move(aUnitPolyPolygon),
                     std::move(aUnitDefinitionPolyPolygon)));
 
-            rVisitor.visit(xReference);
+            // LOWA: a DrawingML gradient or compound line (LowaLineFx in the grab bag)
+            rVisitor.visit(drawinglayer::primitive2d::createEmbeddedLineFxPrimitive(
+                drawinglayer::primitive2d::Primitive2DContainer{ xReference }, GetPathObj(),
+                vcl::unotools::b2DRectangleFromRectangle(GetPathObj().GetSnapRect())));
         }
 
 } // end of namespace

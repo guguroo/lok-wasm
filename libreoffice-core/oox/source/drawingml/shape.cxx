@@ -1375,7 +1375,9 @@ Reference< XShape > const & Shape::createAndInsert(
         // custom shape without arrows, keep what svx needs to draw them in the grab bag
         // ("LowaLineFx", put below; dashes as "Dash") and hide the core line.
         std::vector<beans::PropertyValue> aLowaLineFx;
-        if (aServiceName == "com.sun.star.drawing.CustomShape"
+        if ((aServiceName == "com.sun.star.drawing.CustomShape"
+             || aServiceName == "com.sun.star.drawing.ConnectorShape"
+             || aServiceName == "com.sun.star.drawing.LineShape")
             && aLineProperties.getLineStyle() != drawing::LineStyle_NONE)
         {
             const sal_Int32 nCmpd = aLineProperties.moLineCompound.value_or(XML_sng);
@@ -1387,7 +1389,8 @@ Reference< XShape > const & Shape::createAndInsert(
             const bool bArrows
                 = aLineProperties.maStartArrow.moArrowType.value_or(XML_none) != XML_none
                   || aLineProperties.maEndArrow.moArrowType.value_or(XML_none) != XML_none;
-            if ((bCompound || bGradient) && !bArrows)
+            (void)bArrows; // LOWA: svx draws the arrows of the line too
+            if (bCompound || bGradient)
             {
                 std::vector<double> aOffsets;
                 std::vector<sal_Int32> aColors;
