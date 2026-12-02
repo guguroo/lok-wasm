@@ -622,6 +622,17 @@ awt::Rectangle ChartView::impl_createDiagramAndContent( const CreateShapeParam2D
             pVCooSys->setTransformationSceneToScreen( B3DHomMatrixToHomogenMatrix(
                 createTransformationSceneToScreen( aVDiagram.getCurrentRectangle() ) ));
 
+            // LOWA: choose the automatic main increments again for this size, which is close to the
+            // final plot area. Office spaces the ticks by the final inner plot area (lowa-poc
+            // EXP-20261201-chart2, EXP-20261202-chart4); the size used above still has the space of
+            // the maximum labels of the first pass, so a value axis could get one more interval than
+            // in Office. (fx2-charts.pptx: the line chart still gets 0..6 by 1, because its plot area is
+            // about 18pt taller than in PowerPoint; the title and labels are shorter in the substitute font
+            // for Yu Gothic, which has a taller line height.)
+            rParam.mpSeriesPlotterContainer->doAutoScaling( mrChartModel );
+            rParam.mpSeriesPlotterContainer->updateScalesAndIncrementsOnAxes();
+            rParam.mpSeriesPlotterContainer->setScalesFromCooSysToPlotter();
+
             // Need to re-adjust again if the labels have changed height because of
             // text can break. Ideally this shouldn't be needed, but the chart height
             // isn't readjusted otherwise.

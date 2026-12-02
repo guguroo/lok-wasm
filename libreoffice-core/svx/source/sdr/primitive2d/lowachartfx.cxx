@@ -33,6 +33,7 @@
 #include <drawinglayer/primitive2d/unifiedtransparenceprimitive2d.hxx>
 #include <drawinglayer/attribute/sdrshadowattribute.hxx>
 #include <basegfx/matrix/b2dhommatrix.hxx>
+#include <basegfx/matrix/b2dhommatrixtools.hxx>
 #include <com/sun/star/drawing/FillStyle.hpp>
 #include <svx/xfillit0.hxx>
 #include <tools/color.hxx>
@@ -263,9 +264,15 @@ Primitive2DContainer lowaCreateChartAreaShadow(const basegfx::B2DHomMatrix& rObj
     for (size_t i = 0; i + 1 < aShadowAndContent.size(); ++i)
         aShadow.push_back(aShadowAndContent[i]);
 
-    // only outside of the rectangle: a large frame with the rectangle as its hole
-    basegfx::B2DRange aOuterRange(aRect.getB2DRange());
-    aOuterRange.grow(std::max(aOuterRange.getWidth(), aOuterRange.getHeight()));
+    // only outside of the rectangle: a frame around the shadow with the rectangle as its hole. The
+    // frame must not reach further than the shadow, since its range becomes the bound rectangle of
+    // the chart area, and a larger one makes the chart drawn smaller in its frame
+    const basegfx::B2DRange aRectRange(aRect.getB2DRange());
+    basegfx::B2DRange aShadowRange(aRectRange);
+    aShadowRange.transform(basegfx::utils::createTranslateB2DHomMatrix(rShadow.getOffset()));
+    aShadowRange.grow(rShadow.getBlur() + 1.0);
+    basegfx::B2DRange aOuterRange(aRectRange);
+    aOuterRange.expand(aShadowRange);
     basegfx::B2DPolygon aOuter(basegfx::utils::createPolygonFromRect(aOuterRange));
     basegfx::B2DPolygon aHole(aRect);
     if (basegfx::utils::getOrientation(aOuter) == basegfx::utils::getOrientation(aHole))

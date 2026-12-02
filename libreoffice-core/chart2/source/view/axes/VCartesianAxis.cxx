@@ -1615,7 +1615,7 @@ sal_Int32 VCartesianAxis::estimateMaximumAutoMainIncrementCount()
     // LOWA: on a value axis, count the intervals the way Office does (lowa-poc EXP-20261201-chart2, measured in
     // Excel with label sizes 8-18pt; EXP-20261202-chart4 for PowerPoint and Word): an interval must be at least
     // 3.56 x the label font size long on a horizontal axis, and 6 intervals are always allowed there; on a vertical
-    // axis at least max(17.3pt, 1.2 x the label font size, 1.2 x the base font size of the chart), where the base
+    // axis at least max(17.3pt, 1.2 x the label font size, 1.25 x the base font size of the chart), where the base
     // size is the chart's own text size or Office's default for chart text (18pt in PowerPoint, 10pt in Excel and
     // Word; oox ObjectFormatter::getLowaBaseFontHeight). 15 intervals at most.
     // Upstream divided the axis length by the widest (or tallest) label, which was too fine horizontally.
@@ -1642,7 +1642,7 @@ sal_Int32 VCartesianAxis::estimateMaximumAutoMainIncrementCount()
             nRet = std::clamp<sal_Int32>( static_cast<sal_Int32>( fAvailablePt / ( 3.56 * fCharHeight ) ), 6, 15 );
         else
         {
-            const double fIntervalPt = std::max( { 17.3, 1.2 * fCharHeight, 1.2 * fBaseHeight } );
+            const double fIntervalPt = std::max( { 17.3, 1.2 * fCharHeight, 1.25 * fBaseHeight } );
             nRet = std::min<sal_Int32>( static_cast<sal_Int32>( fAvailablePt / fIntervalPt ), 15 );
         }
     }
