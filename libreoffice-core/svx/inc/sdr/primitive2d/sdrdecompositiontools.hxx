@@ -26,6 +26,9 @@
 #include <svx/svxdllapi.h>
 
 // predefines
+#include <com/sun/star/beans/PropertyValue.hpp>
+#include <com/sun/star/uno/Sequence.hxx>
+
 class SdrObject;
 
 namespace basegfx {
@@ -108,6 +111,14 @@ namespace drawinglayer::primitive2d
             Primitive2DContainer&& rContent,
             const SdrObject& rObject,
             const basegfx::B2DRange& rObjectRange);
+
+        // LOWA: only the reflection of rContent (not rContent itself), from the attributes of a
+        // DrawingML reflection, mirrored around rRange (in model units)
+        Primitive2DContainer SVXCORE_DLLPUBLIC createReflectionFromAttribs(
+            const Primitive2DContainer& rContent,
+            const css::uno::Sequence<css::beans::PropertyValue>& rAttribs,
+            const basegfx::B2DRange& rRange,
+            double fEmuToModel);
 
         // LOWA: inner shadow, then reflection
         Primitive2DContainer SVXCORE_DLLPUBLIC createEmbeddedDrawingMLEffectsPrimitive(

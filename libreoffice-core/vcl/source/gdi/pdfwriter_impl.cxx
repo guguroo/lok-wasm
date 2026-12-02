@@ -17,6 +17,8 @@
  *   the License at http://www.apache.org/licenses/LICENSE-2.0 .
  */
 
+#include <basegfx/polygon/b2dpolygonclipper.hxx>
+#include <basegfx/matrix/b2dhommatrixtools.hxx>
 #include <sal/config.h>
 #include <config_crypto.h>
 
@@ -2162,6 +2164,383 @@ sal_Int32 PDFWriterImpl::emitStructure( PDFStructureElement& rEle )
     return rEle.m_nObject;
 }
 
+namespace lowa // inside namespace vcl
+{
+namespace
+{
+std::vector<std::pair<Color, TextPaint>>& lcl_textPaints()
+{
+    static std::vector<std::pair<Color, TextPaint>> aPaints;
+    return aPaints;
+}
+}
+
+Color registerTextPaint(const TextPaint& rPaint, Color aPreferred)
+{
+    auto& rPaints = lcl_textPaints();
+    for (const auto& [aMarker, rKnown] : rPaints)
+        if (rKnown == rPaint)
+            return aMarker;
+    // the marker keeps the preferred color but for the two lowest bits of each channel
+    for (sal_uInt8 n = 1; n < 64; ++n)
+    {
+        const Color aMarker((aPreferred.GetRed() & 0xFC) | (n & 3),
+                            (aPreferred.GetGreen() & 0xFC) | ((n >> 2) & 3),
+                            (aPreferred.GetBlue() & 0xFC) | ((n >> 4) & 3));
+        if (aMarker.GetRGBColor() == aPreferred.GetRGBColor())
+            continue;
+        if (std::none_of(rPaints.begin(), rPaints.end(),
+                         [&](const auto& rPair) { return rPair.first == aMarker; }))
+        {
+            rPaints.emplace_back(aMarker, rPaint);
+            return aMarker;
+        }
+    }
+    return aPreferred;
+}
+
+const TextPaint* findTextPaint(Color aColor)
+{
+    for (const auto& [aMarker, rPaint] : lcl_textPaints())
+        if (aMarker.GetRGBColor() == aColor.GetRGBColor())
+            return &rPaint;
+    return nullptr;
+}
+}
+
+void PDFWriterImpl::appendLowaTextFill(const vcl::lowa::TextPaintFill& rFill,
+                                       const tools::Rectangle& rLogicRect, bool bStroke,
+                                       OStringBuffer& rBuffer)
+{
+    using Kind = vcl::lowa::TextPaintFill::Kind;
+    if (rFill.meKind == Kind::None)
+        return;
+    if (rFill.meKind == Kind::Solid)
+    {
+        if (bStroke)
+            appendStrokingColor(rFill.maColor, rBuffer);
+        else
+            appendNonStrokingColor(rFill.maColor, rBuffer);
+        rBuffer.append("\n");
+        return;
+    }
+    m_aLowaTextPatterns.emplace_back();
+    LowaTextPatternEmit& rEmit = m_aLowaTextPatterns.back();
+    rEmit.m_nObject = createObject();
+    rEmit.m_aFill = rFill;
+    rEmit.m_aRect = rLogicRect;
+    m_aPages.back().convertRect(rEmit.m_aRect);
+    rEmit.m_nPage = sal_Int32(m_aPages.size()) - 1;
+    rEmit.m_aMarker = m_aCurrentPDFState.m_aFont.GetColor();
+    if (rFill.meKind == Kind::Picture)
+    {
+        // without its alpha mask: an image with an SMask inside a tiling pattern did not show
+        const BitmapEmit& rBitmap = createBitmapEmit(BitmapEx(rFill.maPicture.GetBitmapEx().GetBitmap()), Graphic());
+        rEmit.m_nImageObject = rBitmap.m_aReferenceXObject.getObject();
+    }
+    const OString aName("LP" + OString::number(rEmit.m_nObject));
+    pushResource(ResourceKind::Pattern, aName, rEmit.m_nObject);
+    rBuffer.append(bStroke ? "/Pattern CS /" : "/Pattern cs /");
+    rBuffer.append(aName);
+    rBuffer.append(bStroke ? " SCN\n" : " scn\n");
+}
+
+void PDFWriterImpl::drawLowaTextEffects(SalLayout& rLayout, const vcl::lowa::TextPaint& rPaint)
+{
+    const vcl::lowa::TextPaintEffects& rFx = rPaint.maEffects;
+    if (rFx.mfGlowRadius <= 0.0 && !rFx.mbShadow && !rFx.mbReflection)
+        return;
+    // the outlines of the glyphs, in logic coordinates
+    basegfx::B2DPolyPolygonVector aGlyphs;
+    if (!rLayout.GetOutline(aGlyphs))
+        return;
+    basegfx::B2DPolyPolygon aText;
+    for (const auto& rGlyph : aGlyphs)
+        aText.append(rGlyph);
+    if (!aText.count())
+        return;
+    aText.transform(GetInverseViewTransformation());
+    const basegfx::B2DRange aRange(aText.getB2DRange());
+    // points -> logic units
+    const double fPt = std::abs(OutputDevice::LogicToLogic(Point(1000, 0), MapMode(MapUnit::MapPoint), GetMapMode()).X()) / 1000.0;
+
+    // one soft layer stack: the shape filled, then strokes of growing width, each faint, so the
+    // overlaps add up to the opacity in the middle and fade out to the radius
+    auto lclSoft = [&](const basegfx::B2DPolyPolygon& rShape, const Color& rColor, double fAlpha, double fRadius) {
+        constexpr int nLayers = 6;
+        basegfx::B2DRange aBox(rShape.getB2DRange());
+        aBox.grow(fRadius + 1.0);
+        const tools::Rectangle aBound(Point(basegfx::fround(aBox.getMinX()), basegfx::fround(aBox.getMinY())),
+                                      Point(basegfx::fround(aBox.getMaxX()), basegfx::fround(aBox.getMaxY())));
+        const double fLayer = 1.0 - std::pow(1.0 - std::clamp(fAlpha, 0.0, 1.0), 1.0 / nLayers);
+        for (int i = nLayers; i >= 1; --i)
+        {
+            const double fWidth = fRadius <= 0.0 ? 0.0 : 2.0 * fRadius * i / nLayers;
+            beginTransparencyGroup();
+            push(PushFlags::LINECOLOR | PushFlags::FILLCOLOR);
+            setLineColor(COL_TRANSPARENT);
+            setFillColor(rColor);
+            drawPolyPolygon(tools::PolyPolygon(rShape));
+            if (fWidth > 0.0)
+            {
+                setLineColor(rColor);
+                LineInfo aLine(LineStyle::Solid, basegfx::fround(fWidth));
+                aLine.SetLineJoin(basegfx::B2DLineJoin::Round);
+                for (const auto& rPoly : rShape)
+                    drawPolyLine(tools::Polygon(rPoly), aLine);
+            }
+            pop();
+            endTransparencyGroup(aBound, sal_uInt32(std::lround((1.0 - fLayer) * 100.0)));
+        }
+    };
+
+    if (rFx.mbShadow)
+    {
+        const double fRad = basegfx::deg2rad(rFx.mfShadowDir);
+        basegfx::B2DPolyPolygon aShadow(aText);
+        aShadow.transform(basegfx::utils::createTranslateB2DHomMatrix(
+            rFx.mfShadowDist * fPt * std::cos(fRad), rFx.mfShadowDist * fPt * std::sin(fRad)));
+        lclSoft(aShadow, rFx.maShadowColor, rFx.mfShadowAlpha, rFx.mfShadowBlur * fPt / 2.0);
+    }
+    if (rFx.mfGlowRadius > 0.0)
+        lclSoft(aText, rFx.maGlowColor, rFx.mfGlowAlpha, rFx.mfGlowRadius * fPt);
+    if (rFx.mbReflection)
+    {
+        // mirrored around the bottom of the letters, in bands that fade out to endPos
+        const double fAxis = aRange.getMaxY() + rFx.mfReflDist * fPt / 2.0;
+        basegfx::B2DPolyPolygon aMirror(aText);
+        basegfx::B2DHomMatrix aMatrix;
+        aMatrix.translate(0.0, -fAxis);
+        aMatrix.scale(1.0, -1.0);
+        aMatrix.translate(0.0, fAxis);
+        aMirror.transform(aMatrix);
+        const double fTop = fAxis, fHeight = aRange.getHeight() * std::clamp(rFx.mfReflEndPos, 0.05, 1.0);
+        const Color aColor = rPaint.maFill.meKind == vcl::lowa::TextPaintFill::Kind::Gradient
+                                 ? rPaint.maFill.maStops.front().second
+                                 : rPaint.maFill.maColor;
+        constexpr int nBands = 8;
+        push(PushFlags::LINECOLOR | PushFlags::FILLCOLOR);
+        setLineColor(COL_TRANSPARENT);
+        setFillColor(aColor);
+        for (int i = 0; i < nBands; ++i)
+        {
+            const basegfx::B2DRange aBand(aRange.getMinX() - 1.0, fTop + fHeight * i / nBands,
+                                          aRange.getMaxX() + 1.0, fTop + fHeight * (i + 1) / nBands);
+            const basegfx::B2DPolyPolygon aPart(basegfx::utils::clipPolyPolygonOnRange(aMirror, aBand, true, false));
+            if (!aPart.count())
+                continue;
+            const double f = (i + 0.5) / nBands;
+            const double fAlpha = rFx.mfReflStartAlpha + (rFx.mfReflEndAlpha - rFx.mfReflStartAlpha) * f;
+            drawTransparent(tools::PolyPolygon(aPart),
+                            sal_uInt32(std::clamp<long>(std::lround((1.0 - fAlpha) * 100.0), 0, 100)));
+        }
+        pop();
+    }
+}
+
+bool PDFWriterImpl::emitLowaTextPatterns()
+{
+    using Kind = vcl::lowa::TextPaintFill::Kind;
+    for (const auto& rEmit : m_aLowaTextPatterns)
+    {
+        // the rectangle in pattern (default user) space: x left to right, y bottom to top.
+        // Gradients and pictures cover the whole line like in Office: all text boxes of the
+        // page that overlap the portion's box by half its height at least
+        double fX0 = std::min(rEmit.m_aRect.Left(), rEmit.m_aRect.Right());
+        double fX1 = std::max(rEmit.m_aRect.Left(), rEmit.m_aRect.Right());
+        const double fY0 = std::min(rEmit.m_aRect.Top(), rEmit.m_aRect.Bottom());
+        const double fY1 = std::max(rEmit.m_aRect.Top(), rEmit.m_aRect.Bottom());
+        if (rEmit.m_aFill.meKind == Kind::Gradient || rEmit.m_aFill.meKind == Kind::Picture)
+        {
+            // only boxes of the same paint that join up (gaps up to a line height), so text
+            // elsewhere at the same height, e.g. in another shape, is not taken in
+            const double fGap = fY1 - fY0;
+            const vcl::lowa::TextPaint* pPaint = vcl::lowa::findTextPaint(rEmit.m_aMarker);
+            const bool bWholeLine = pPaint && pPaint->mbWholeLine;
+            bool bGrown = true;
+            while (bGrown)
+            {
+                bGrown = false;
+                for (const auto& [nPage, rBox, aBoxColor] : m_aLowaTextBoxes)
+                {
+                    // Word: only the same run (same paint), the gradient spans the run's part
+                    // of the line; PowerPoint and Excel: the whole line
+                    if (nPage != rEmit.m_nPage
+                        || (!bWholeLine && aBoxColor.GetRGBColor() != rEmit.m_aMarker.GetRGBColor()))
+                        continue;
+                    const double fB0 = std::min(rBox.Top(), rBox.Bottom());
+                    const double fB1 = std::max(rBox.Top(), rBox.Bottom());
+                    const double fOverlap = std::min(fY1, fB1) - std::max(fY0, fB0);
+                    if (fOverlap <= 0 || fOverlap < 0.5 * std::min(fY1 - fY0, fB1 - fB0))
+                        continue;
+                    const double fL = std::min(rBox.Left(), rBox.Right());
+                    const double fR = std::max(rBox.Left(), rBox.Right());
+                    if (fL > fX1 + fGap || fR < fX0 - fGap)
+                        continue;
+                    if (fL < fX0 || fR > fX1)
+                    {
+                        fX0 = std::min(fX0, fL);
+                        fX1 = std::max(fX1, fR);
+                        bGrown = true;
+                    }
+                }
+            }
+        }
+        OStringBuffer aObj(1024);
+        if (rEmit.m_aFill.meKind == Kind::Gradient)
+        {
+            // the colors, sampled: two stops are mixed like Office (linear light, smoothstep),
+            // more stops straight in sRGB
+            const auto& rStops = rEmit.m_aFill.maStops;
+            const bool bTwo = rStops.size() == 2;
+            auto lclToLinear = [](double c) { c /= 255.0; return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4); };
+            auto lclToSrgb = [](double c) { return c <= 0.0031308 ? c * 12.92 : 1.055 * std::pow(c, 1.0 / 2.4) - 0.055; };
+            constexpr int nSamples = 256;
+            std::vector<sal_uInt8> aSamples;
+            aSamples.reserve(nSamples * 3);
+            for (int i = 0; i < nSamples; ++i)
+            {
+                const double t = i / double(nSamples - 1);
+                size_t n = 0;
+                while (n + 1 < rStops.size() && rStops[n + 1].first < t)
+                    ++n;
+                const auto& rA = rStops[n];
+                const auto& rB = rStops[std::min(n + 1, rStops.size() - 1)];
+                double f = rB.first > rA.first ? std::clamp((t - rA.first) / (rB.first - rA.first), 0.0, 1.0)
+                                               : (t >= rB.first ? 1.0 : 0.0);
+                if (bTwo)
+                    f = f * f * (3.0 - 2.0 * f);
+                auto lclMix = [&](sal_uInt8 a, sal_uInt8 b) {
+                    double v;
+                    if (bTwo)
+                        v = lclToSrgb(lclToLinear(a) + (lclToLinear(b) - lclToLinear(a)) * f) * 255.0;
+                    else
+                        v = a + (b - a) * f;
+                    return static_cast<sal_uInt8>(std::clamp<long>(std::lround(v), 0, 255));
+                };
+                aSamples.push_back(lclMix(rA.second.GetRed(), rB.second.GetRed()));
+                aSamples.push_back(lclMix(rA.second.GetGreen(), rB.second.GetGreen()));
+                aSamples.push_back(lclMix(rA.second.GetBlue(), rB.second.GetBlue()));
+            }
+            const sal_Int32 nFunction = createObject();
+            const double fCX = (fX0 + fX1) / 2.0, fCY = (fY0 + fY1) / 2.0;
+            const double fW = fX1 - fX0, fH = fY1 - fY0;
+            aObj.append(OString::number(rEmit.m_nObject) + " 0 obj\n<</PatternType 2/Shading<<");
+            if (rEmit.m_aFill.mbPath)
+            {
+                aObj.append("/ShadingType 3/ColorSpace/DeviceRGB/Coords[");
+                const sal_Int32 nR = static_cast<sal_Int32>(std::hypot(fW, fH) / 2.0);
+                appendFixedInt(sal_Int32(fCX), aObj); aObj.append(' ');
+                appendFixedInt(sal_Int32(fCY), aObj); aObj.append(" 0 ");
+                appendFixedInt(sal_Int32(fCX), aObj); aObj.append(' ');
+                appendFixedInt(sal_Int32(fCY), aObj); aObj.append(' ');
+                appendFixedInt(nR, aObj);
+            }
+            else
+            {
+                // DrawingML angles run clockwise with y down; PDF has y up
+                const double fRad = basegfx::deg2rad(rEmit.m_aFill.mfAngle);
+                const double fDX = std::cos(fRad), fDY = -std::sin(fRad);
+                const double fLen = std::abs(fW * fDX) + std::abs(fH * fDY);
+                aObj.append("/ShadingType 2/ColorSpace/DeviceRGB/Coords[");
+                appendFixedInt(sal_Int32(fCX - fDX * fLen / 2.0), aObj); aObj.append(' ');
+                appendFixedInt(sal_Int32(fCY - fDY * fLen / 2.0), aObj); aObj.append(' ');
+                appendFixedInt(sal_Int32(fCX + fDX * fLen / 2.0), aObj); aObj.append(' ');
+                appendFixedInt(sal_Int32(fCY + fDY * fLen / 2.0), aObj);
+            }
+            aObj.append("]/Extend[true true]/Function " + OString::number(nFunction) + " 0 R>>>>\nendobj\n\n");
+            if (!updateObject(rEmit.m_nObject) || !writeBuffer(aObj))
+                return false;
+            aObj.setLength(0);
+            aObj.append(OString::number(nFunction)
+                        + " 0 obj\n<</FunctionType 0/Domain[0 1]/Range[0 1 0 1 0 1]/Size["
+                        + OString::number(nSamples) + "]/BitsPerSample 8/Length "
+                        + OString::number(sal_Int32(aSamples.size())) + ">>\nstream\n");
+            if (!updateObject(nFunction) || !writeBuffer(aObj))
+                return false;
+            checkAndEnableStreamEncryption(nFunction);
+            const bool bWritten = writeBufferBytes(aSamples.data(), aSamples.size());
+            disableStreamEncryption();
+            if (!bWritten)
+                return false;
+            aObj.setLength(0);
+            aObj.append("\nendstream\nendobj\n\n");
+            if (!writeBuffer(aObj))
+                return false;
+        }
+        else if (rEmit.m_aFill.meKind == Kind::Picture && rEmit.m_nImageObject)
+        {
+            // the picture stretched over the line, as one tile
+            OStringBuffer aCell(128);
+            aCell.append("q ");
+            appendFixedInt(sal_Int32(fX1 - fX0), aCell);
+            aCell.append(" 0 0 ");
+            appendFixedInt(sal_Int32(fY1 - fY0), aCell);
+            aCell.append(" 0 0 cm /Im" + OString::number(rEmit.m_nImageObject) + " Do Q\n");
+            aObj.append(OString::number(rEmit.m_nObject)
+                        + " 0 obj\n<</Type/Pattern/PatternType 1/PaintType 1/TilingType 1/BBox[0 0 ");
+            appendFixedInt(sal_Int32(fX1 - fX0), aObj);
+            aObj.append(' ');
+            appendFixedInt(sal_Int32(fY1 - fY0), aObj);
+            aObj.append("]/XStep ");
+            appendFixedInt(sal_Int32(fX1 - fX0), aObj);
+            aObj.append("/YStep ");
+            appendFixedInt(sal_Int32(fY1 - fY0), aObj);
+            aObj.append("/Matrix[1 0 0 1 ");
+            appendFixedInt(sal_Int32(fX0), aObj);
+            aObj.append(' ');
+            appendFixedInt(sal_Int32(fY0), aObj);
+            aObj.append("]/Resources<</XObject<</Im" + OString::number(rEmit.m_nImageObject) + " "
+                        + OString::number(rEmit.m_nImageObject) + " 0 R>>>>/Length "
+                        + OString::number(aCell.getLength()) + ">>\nstream\n");
+            if (!updateObject(rEmit.m_nObject) || !writeBuffer(aObj))
+                return false;
+            checkAndEnableStreamEncryption(rEmit.m_nObject);
+            const bool bWritten = writeBufferBytes(aCell.getStr(), aCell.getLength());
+            disableStreamEncryption();
+            if (!bWritten)
+                return false;
+            aObj.setLength(0);
+            aObj.append("\nendstream\nendobj\n\n");
+            if (!writeBuffer(aObj))
+                return false;
+        }
+        else if (rEmit.m_aFill.meKind == Kind::Pattern)
+        {
+            // one cell of 8x8 units is 6 pt like Office (8 pixels at 96 dpi), starting at the text
+            OStringBuffer aCell(512);
+            appendNonStrokingColor(rEmit.m_aFill.maPatternBack, aCell);
+            aCell.append(" 0 0 8 8 re f\n");
+            appendNonStrokingColor(rEmit.m_aFill.maPatternFore, aCell);
+            aCell.append('\n');
+            for (int nRow = 0; nRow < 8; ++nRow)
+                for (int nCol = 0; nCol < 8; ++nCol)
+                    if (rEmit.m_aFill.maPatternBits[nRow * 8 + nCol])
+                        aCell.append(OString::number(nCol) + " " + OString::number(7 - nRow) + " 1 1 re\n");
+            aCell.append("f\n");
+            aObj.append(OString::number(rEmit.m_nObject)
+                        + " 0 obj\n<</Type/Pattern/PatternType 1/PaintType 1/TilingType 1"
+                          "/BBox[0 0 8 8]/XStep 8/YStep 8/Matrix[0.75 0 0 0.75 ");
+            appendFixedInt(sal_Int32(fX0), aObj);
+            aObj.append(' ');
+            appendFixedInt(sal_Int32(fY0), aObj);
+            aObj.append("]/Resources<<>>/Length " + OString::number(aCell.getLength()) + ">>\nstream\n");
+            if (!updateObject(rEmit.m_nObject) || !writeBuffer(aObj))
+                return false;
+            checkAndEnableStreamEncryption(rEmit.m_nObject);
+            const bool bWritten = writeBufferBytes(aCell.getStr(), aCell.getLength());
+            disableStreamEncryption();
+            if (!bWritten)
+                return false;
+            aObj.setLength(0);
+            aObj.append("\nendstream\nendobj\n\n");
+            if (!writeBuffer(aObj))
+                return false;
+        }
+    }
+    return true;
+}
+
 bool PDFWriterImpl::emitGradients()
 {
     for (auto const& gradient : m_aGradients)
@@ -3201,6 +3580,9 @@ sal_Int32 PDFWriterImpl::emitResources()
     // emit tilings
     if( ! m_aTilings.empty() )
         CHECK_RETURN( emitTilings() );
+    // LOWA: emit the patterns of painted text
+    if( ! m_aLowaTextPatterns.empty() )
+        CHECK_RETURN( emitLowaTextPatterns() );
 
     // emit font dict
     CHECK_RETURN( emitFonts() );
@@ -6805,8 +7187,54 @@ void PDFWriterImpl::drawLayout( SalLayout& rLayout, const OUString& rText, bool 
         aLine.append( "\n" );
     }
 
+    // LOWA: text of a marker color is painted with its registered paint (vcl/lowatextpaint.hxx):
+    // a gradient or pattern fill, no fill, and/or an outline
+    const char* pLowaTextMode = nullptr;
+    {
+        // the box of every portion, for the lines of painted text
+        const FontMetric aBoxMetric = GetFontMetric();
+        tools::Rectangle aBox(SubPixelToLogic(rLayout.GetDrawPosition()),
+                              Size(ImplDevicePixelToLogicWidth(rLayout.GetTextWidth()), 0));
+        aBox.AdjustTop(-aBoxMetric.GetAscent());
+        aBox.setHeight(aBoxMetric.GetAscent() + aBoxMetric.GetDescent());
+        m_aPages.back().convertRect(aBox);
+        m_aLowaTextBoxes.push_back({ sal_Int32(m_aPages.size()) - 1, aBox, m_aCurrentPDFState.m_aFont.GetColor() });
+    }
+    const vcl::lowa::TextPaint* pLowaPaint
+        = m_aCurrentPDFState.m_aFont.IsOutline()
+              ? nullptr
+              : vcl::lowa::findTextPaint(m_aCurrentPDFState.m_aFont.GetColor());
+    if (pLowaPaint)
+        drawLowaTextEffects(rLayout, *pLowaPaint);
+    if (pLowaPaint)
+    {
+        // the box of the portion, as for the text fill color below
+        const FontMetric aPaintMetric = GetFontMetric();
+        const basegfx::B2DPoint aPaintPos(rLayout.GetDrawPosition());
+        tools::Rectangle aPaintRect(SubPixelToLogic(aPaintPos),
+                                    Size(ImplDevicePixelToLogicWidth(rLayout.GetTextWidth()), 0));
+        aPaintRect.AdjustTop(-aPaintMetric.GetAscent());
+        aPaintRect.setHeight(aPaintMetric.GetAscent() + aPaintMetric.GetDescent());
+        if (!bPop)
+            aLine.append("q ");
+        bPop = true;
+        appendLowaTextFill(pLowaPaint->maFill, aPaintRect, false, aLine);
+        const bool bNoFill = pLowaPaint->maFill.meKind == vcl::lowa::TextPaintFill::Kind::None;
+        if (pLowaPaint->mbOutline)
+        {
+            appendLowaTextFill(pLowaPaint->maOutline, aPaintRect, true, aLine);
+            appendDouble(pLowaPaint->mfOutlineWidth, aLine);
+            aLine.append(" w 1 j\n");
+            pLowaTextMode = bNoFill ? "1 Tr\n" : "2 Tr\n";
+        }
+        else if (bNoFill)
+            pLowaTextMode = "3 Tr\n";
+    }
+
     // begin text object
     aLine.append( "BT\n" );
+    if (pLowaTextMode)
+        aLine.append(pLowaTextMode);
     // outline attribute ?
     if( m_aCurrentPDFState.m_aFont.IsOutline() || bABold )
     {

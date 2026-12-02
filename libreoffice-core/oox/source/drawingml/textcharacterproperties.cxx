@@ -18,6 +18,8 @@
  */
 
 #include <drawingml/textcharacterproperties.hxx>
+#include <drawingml/presetpatterns.hxx>
+#include <vcl/lowatextpaint.hxx>
 #include <com/sun/star/lang/Locale.hpp>
 #include <com/sun/star/awt/FontSlant.hpp>
 #include <com/sun/star/awt/FontWeight.hpp>
@@ -75,6 +77,11 @@ void TextCharacterProperties::assignUsed( const TextCharacterProperties& rSource
     assignIfUsed( moShadowDist, rSourceProps.moShadowDist );
     assignIfUsed( moShadowDir, rSourceProps.moShadowDir );
     maShadowColor.assignIfUsed( rSourceProps.maShadowColor );
+    assignIfUsed( moReflection, rSourceProps.moReflection );
+    assignIfUsed( moInnerShadowBlur, rSourceProps.moInnerShadowBlur );
+    assignIfUsed( moInnerShadowDist, rSourceProps.moInnerShadowDist );
+    assignIfUsed( moInnerShadowDir, rSourceProps.moInnerShadowDir );
+    maInnerShadowColor.assignIfUsed( rSourceProps.maInnerShadowColor );
     assignIfUsed( moTextOutlineProperties, rSourceProps.moTextOutlineProperties);
 
     maTextEffectsProperties = rSourceProps.maTextEffectsProperties;
@@ -165,6 +172,91 @@ void TextCharacterProperties::pushToPropMap( PropertyMap& rPropMap, const XmlFil
             if (nTransparency == 100
                 && aColor.getColor(rFilter.getGraphicHelper()).GetRGBColor() == COL_AUTO.GetRGBColor())
                 rPropMap.setProperty(PROP_CharColor, ::Color(ColorTransparency, 0xFFFFFFFE));
+        }
+
+        // LOWA: a gradient, a preset pattern, no fill or an outline cannot be a character color.
+        // Register the paint for the PDF export (vcl/lowatextpaint.hxx) and give the text its
+        // marker color instead.
+        {
+            const GraphicHelper& rGH = rFilter.getGraphicHelper();
+            const sal_Int32 nFillType = maFillProperties.moFillType.value();
+            vcl::lowa::TextPaint aPaint;
+            bool bPaint = false;
+            ::Color aPreferred = maFillProperties.getBestSolidColor().getColor(rGH);
+            aPaint.maFill.maColor = aPreferred;
+            if (nFillType == XML_gradFill && maFillProperties.maGradientProps.maGradientStops.size() > 1)
+            {
+                aPaint.maFill.meKind = vcl::lowa::TextPaintFill::Kind::Gradient;
+                for (const auto& [fPos, rStopColor] : maFillProperties.maGradientProps.maGradientStops)
+                    aPaint.maFill.maStops.emplace_back(std::clamp(fPos, 0.0, 1.0), rStopColor.getColor(rGH));
+                aPaint.maFill.mfAngle = maFillProperties.maGradientProps.moShadeAngle.value_or(0) / 60000.0;
+                aPaint.maFill.mbPath = maFillProperties.maGradientProps.moGradientPath.has_value();
+                aPreferred = aPaint.maFill.maStops.front().second;
+                bPaint = true;
+            }
+            else if (nFillType == XML_pattFill && maFillProperties.maPatternProps.moPattPreset.has_value())
+            {
+                for (const auto& rPattern : aPresetPatterns)
+                {
+                    if (rPattern.nToken != maFillProperties.maPatternProps.moPattPreset.value())
+                        continue;
+                    const Color& rFore = maFillProperties.maPatternProps.maPattFgColor;
+                    const Color& rBack = maFillProperties.maPatternProps.maPattBgColor;
+                    aPaint.maFill.meKind = vcl::lowa::TextPaintFill::Kind::Pattern;
+                    aPaint.maFill.maPatternFore = rFore.isUsed() ? rFore.getColor(rGH) : COL_BLACK;
+                    aPaint.maFill.maPatternBack = rBack.isUsed() ? rBack.getColor(rGH) : COL_WHITE;
+                    aPaint.maFill.maPatternBits = rPattern.aBits;
+                    aPreferred = aPaint.maFill.maPatternFore;
+                    bPaint = true;
+                    break;
+                }
+            }
+            else if (nFillType == XML_blipFill && maFillProperties.maBlipProps.mxFillGraphic.is())
+            {
+                aPaint.maFill.meKind = vcl::lowa::TextPaintFill::Kind::Picture;
+                aPaint.maFill.maPicture = Graphic(maFillProperties.maBlipProps.mxFillGraphic);
+                bPaint = true;
+            }
+            else if (nFillType == XML_noFill)
+            {
+                aPaint.maFill.meKind = vcl::lowa::TextPaintFill::Kind::None;
+                bPaint = true;
+            }
+            if (moTextOutlineProperties.has_value())
+            {
+                const LineProperties& rLn = moTextOutlineProperties.value();
+                const sal_Int32 nLnFill = rLn.maLineFill.moFillType.value_or(XML_noFill);
+                if (nLnFill == XML_solidFill
+                    || (nLnFill == XML_gradFill && rLn.maLineFill.maGradientProps.maGradientStops.size() > 1))
+                {
+                    aPaint.mbOutline = true;
+                    // the width in points (a missing width is 0.75 pt like Office)
+                    aPaint.mfOutlineWidth = rLn.moLineWidth.has_value() ? rLn.moLineWidth.value() / 12700.0 : 0.75;
+                    if (nLnFill == XML_gradFill)
+                    {
+                        aPaint.maOutline.meKind = vcl::lowa::TextPaintFill::Kind::Gradient;
+                        for (const auto& [fPos, rStopColor] : rLn.maLineFill.maGradientProps.maGradientStops)
+                            aPaint.maOutline.maStops.emplace_back(std::clamp(fPos, 0.0, 1.0), rStopColor.getColor(rGH));
+                        aPaint.maOutline.mfAngle = rLn.maLineFill.maGradientProps.moShadeAngle.value_or(0) / 60000.0;
+                        aPaint.maOutline.mbPath = rLn.maLineFill.maGradientProps.moGradientPath.has_value();
+                    }
+                    else
+                        aPaint.maOutline.maColor = rLn.maLineFill.maFillColor.getColor(rGH);
+                    if (aPaint.maFill.meKind == vcl::lowa::TextPaintFill::Kind::None)
+                        aPreferred = aPaint.maOutline.meKind == vcl::lowa::TextPaintFill::Kind::Gradient
+                                         ? aPaint.maOutline.maStops.front().second
+                                         : aPaint.maOutline.maColor;
+                    bPaint = true;
+                }
+            }
+            if (bPaint)
+            {
+                // PowerPoint and Excel span a gradient over the whole line
+                aPaint.mbWholeLine = true;
+                rPropMap.setProperty(PROP_CharColor, vcl::lowa::registerTextPaint(aPaint, aPreferred));
+                rPropMap.setProperty(PROP_CharContoured, false);
+                rPropMap.setProperty(PROP_CharTransparence, sal_Int16(0));
+            }
         }
     }
 

@@ -17,6 +17,8 @@
  *   the License at http://www.apache.org/licenses/LICENSE-2.0 .
  */
 
+#include <comphelper/sequence.hxx>
+#include <comphelper/propertyvalue.hxx>
 #include <drawingml/textcharacterpropertiescontext.hxx>
 
 #include <oox/helper/attributelist.hxx>
@@ -144,6 +146,35 @@ ContextHandlerRef TextCharacterPropertiesContext::onCreateContext( sal_Int32 aEl
         case A_TOKEN( prstShdw ):
             if (getCurrentElement() == A_TOKEN( effectLst ))
                 mrTextCharacterProperties.moShadow = true;
+            return nullptr;
+        // LOWA: 文字の内側の影
+        case A_TOKEN( innerShdw ):
+            if (getCurrentElement() != A_TOKEN( effectLst ))
+                return nullptr;
+            mrTextCharacterProperties.moInnerShadowBlur = rAttribs.getInteger( XML_blurRad, 0 );
+            mrTextCharacterProperties.moInnerShadowDist = rAttribs.getInteger( XML_dist, 0 );
+            mrTextCharacterProperties.moInnerShadowDir = rAttribs.getInteger( XML_dir, 0 );
+            return new ColorContext(*this, mrTextCharacterProperties.maInnerShadowColor);
+        // LOWA: 文字の反射（属性だけ。色は使わない）
+        case A_TOKEN( reflection ):
+            if (getCurrentElement() == A_TOKEN( effectLst ))
+            {
+                std::vector<css::beans::PropertyValue> aAttribs;
+                for (const auto& [nToken, pName] :
+                     { std::pair<sal_Int32, const char*>{ XML_blurRad, "blurRad" }, { XML_stA, "stA" },
+                       { XML_stPos, "stPos" }, { XML_endA, "endA" }, { XML_endPos, "endPos" },
+                       { XML_dist, "dist" }, { XML_dir, "dir" }, { XML_fadeDir, "fadeDir" },
+                       { XML_sx, "sx" }, { XML_sy, "sy" } })
+                {
+                    if (rAttribs.hasAttribute(nToken))
+                        aAttribs.push_back(comphelper::makePropertyValue(
+                            OUString::createFromAscii(pName), rAttribs.getInteger(nToken, 0)));
+                }
+                if (rAttribs.hasAttribute(XML_algn))
+                    aAttribs.push_back(comphelper::makePropertyValue(
+                        u"algn"_ustr, rAttribs.getStringDefaulted(XML_algn)));
+                mrTextCharacterProperties.moReflection = comphelper::containerToSequence(aAttribs);
+            }
             return nullptr;
         // LOWA: 文字のソフトエッジ（半径）
         case A_TOKEN( softEdge ):

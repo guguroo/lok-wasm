@@ -69,6 +69,7 @@
 #include <basegfx/matrix/b2dhommatrixtools.hxx>
 #include <basegfx/polygon/b2dlinegeometry.hxx>
 #include <com/sun/star/drawing/LineCap.hpp>
+#include <com/sun/star/drawing/LineDash.hpp>
 #include <tools/color.hxx>
 
 using namespace com::sun::star;
@@ -1013,7 +1014,8 @@ sal_uInt32 SlideBackgroundFillPrimitive2D::getPrimitive2DID() const
                 return std::move(rContent);
 
             sal_Int32 nWidthEmu(0), nAngle(0);
-            bool bPath(false);
+            bool bPath(false), bDash(false);
+            css::drawing::LineDash aDash;
             OUString aCompound, aJoin, aCap;
             css::uno::Sequence<double> aOffsets;
             css::uno::Sequence<sal_Int32> aColors, aTransparencies;
@@ -1028,6 +1030,7 @@ sal_uInt32 SlideBackgroundFillPrimitive2D::getPrimitive2DID() const
                 else if (rProp.Name == "Transparencies") rProp.Value >>= aTransparencies;
                 else if (rProp.Name == "Angle") rProp.Value >>= nAngle;
                 else if (rProp.Name == "Path") rProp.Value >>= bPath;
+                else if (rProp.Name == "Dash") bDash = (rProp.Value >>= aDash);
             }
             if (!aColors.hasElements() || aOffsets.getLength() != aColors.getLength())
                 return std::move(rContent);
@@ -1057,6 +1060,38 @@ sal_uInt32 SlideBackgroundFillPrimitive2D::getPrimitive2DID() const
                 {
                     basegfx::utils::closeWithGeometryChange(aPoly);
                     aOutline.setB2DPolygon(a, aPoly);
+                }
+            }
+            // dashes: cut the outline into the dashes first (relative lengths are percent of the
+            // line width, a length of 0 is the line width)
+            if (bDash)
+            {
+                const bool bRelative = aDash.Style == css::drawing::DashStyle_RECTRELATIVE
+                                       || aDash.Style == css::drawing::DashStyle_ROUNDRELATIVE;
+                const double fUnit(rObject.getSdrModelFromSdrObject().GetScaleUnit() == MapUnit::MapTwip
+                                       ? 1440.0 / 2540.0 : 1.0);
+                auto lclLen = [&](sal_Int32 n) {
+                    if (bRelative)
+                        return n > 0 ? fWidth * n / 100.0 : fWidth;
+                    return n > 0 ? n * fUnit : fWidth;
+                };
+                std::vector<double> aArray;
+                for (sal_Int16 i = 0; i < aDash.Dots; ++i)
+                {
+                    aArray.push_back(lclLen(aDash.DotLen));
+                    aArray.push_back(lclLen(aDash.Distance));
+                }
+                for (sal_Int16 i = 0; i < aDash.Dashes; ++i)
+                {
+                    aArray.push_back(lclLen(aDash.DashLen));
+                    aArray.push_back(lclLen(aDash.Distance));
+                }
+                if (!aArray.empty())
+                {
+                    basegfx::B2DPolyPolygon aDashed;
+                    for (const auto& rPoly : aOutline)
+                        basegfx::utils::applyLineDashing(rPoly, aArray, &aDashed);
+                    aOutline = aDashed;
                 }
             }
             // each stroke is made nonzero-conform and merged, so overlaps do not cancel out
@@ -1180,6 +1215,75 @@ sal_uInt32 SlideBackgroundFillPrimitive2D::getPrimitive2DID() const
 
             aShadow.append(std::move(rContent));
             return aShadow;
+        }
+
+        Primitive2DContainer createReflectionFromAttribs(
+            const Primitive2DContainer& rContent,
+            const css::uno::Sequence<css::beans::PropertyValue>& rAttribs,
+            const basegfx::B2DRange& rRange,
+            double fEmuToModel)
+        {
+            if (rContent.empty() || rRange.isEmpty())
+                return Primitive2DContainer();
+            // ECMA-376 defaults of CT_ReflectionEffect
+            sal_Int32 nStA(100000), nStPos(0), nEndA(0), nEndPos(100000), nDist(0), nDir(0);
+            sal_Int32 nFadeDir(5400000), nSx(100000), nSy(100000);
+            OUString aAlgn(u"b"_ustr);
+            for (const auto& rAttr : rAttribs)
+            {
+                if (rAttr.Name == "stA") rAttr.Value >>= nStA;
+                else if (rAttr.Name == "stPos") rAttr.Value >>= nStPos;
+                else if (rAttr.Name == "endA") rAttr.Value >>= nEndA;
+                else if (rAttr.Name == "endPos") rAttr.Value >>= nEndPos;
+                else if (rAttr.Name == "dist") rAttr.Value >>= nDist;
+                else if (rAttr.Name == "dir") rAttr.Value >>= nDir;
+                else if (rAttr.Name == "fadeDir") rAttr.Value >>= nFadeDir;
+                else if (rAttr.Name == "sx") rAttr.Value >>= nSx;
+                else if (rAttr.Name == "sy") rAttr.Value >>= nSy;
+                else if (rAttr.Name == "algn") rAttr.Value >>= aAlgn;
+            }
+            double fAnchorX(rRange.getCenterX()), fAnchorY(rRange.getCenterY());
+            if (aAlgn.indexOf('l') >= 0) fAnchorX = rRange.getMinX();
+            if (aAlgn.indexOf('r') >= 0) fAnchorX = rRange.getMaxX();
+            if (aAlgn.startsWith("t")) fAnchorY = rRange.getMinY();
+            if (aAlgn.startsWith("b")) fAnchorY = rRange.getMaxY();
+            const double fDist(nDist * fEmuToModel);
+            const double fDirRad(basegfx::deg2rad(nDir / 60000.0));
+            basegfx::B2DHomMatrix aMatrix;
+            aMatrix.translate(-fAnchorX, -fAnchorY);
+            aMatrix.scale(nSx / 100000.0, nSy / 100000.0);
+            aMatrix.translate(fAnchorX + fDist * cos(fDirRad), fAnchorY + fDist * sin(fDirRad));
+            basegfx::B2DRange aReflectedRange(rRange);
+            aReflectedRange.transform(aMatrix);
+
+            const double fStT(1.0 - std::clamp(nStA / 100000.0, 0.0, 1.0));
+            const double fEndT(1.0 - std::clamp(nEndA / 100000.0, 0.0, 1.0));
+            double fStPos(std::clamp(nStPos / 100000.0, 0.0, 1.0));
+            double fEndPos(std::clamp(nEndPos / 100000.0, 0.0, 1.0));
+            if (fEndPos < fStPos)
+                std::swap(fStPos, fEndPos);
+            basegfx::BColorStops aStops;
+            aStops.emplace_back(0.0, basegfx::BColor(fStT, fStT, fStT));
+            if (fStPos > 0.0)
+                aStops.emplace_back(fStPos, basegfx::BColor(fStT, fStT, fStT));
+            aStops.emplace_back(fEndPos, basegfx::BColor(fEndT, fEndT, fEndT));
+            if (fEndPos < 1.0)
+                aStops.emplace_back(1.0, basegfx::BColor(fEndT, fEndT, fEndT));
+            const double fAngle(basegfx::deg2rad((5400000 - nFadeDir) / 60000.0));
+            const attribute::FillGradientAttribute aGradient(
+                css::awt::GradientStyle_LINEAR, 0.0, 0.5, 0.5, fAngle, aStops);
+            basegfx::B2DRange aMaskRange(aReflectedRange);
+            if (nFadeDir == 5400000)
+                aMaskRange = basegfx::B2DRange(
+                    aReflectedRange.getMinX(), aReflectedRange.getMinY(), aReflectedRange.getMaxX(),
+                    aReflectedRange.getMinY() + aReflectedRange.getHeight() * fEndPos);
+
+            Primitive2DContainer aMirrored{ Primitive2DReference(
+                new TransformPrimitive2D(aMatrix, Primitive2DContainer(rContent))) };
+            Primitive2DContainer aMask{ Primitive2DReference(
+                new FillGradientPrimitive2D(aMaskRange, aReflectedRange, aGradient)) };
+            return Primitive2DContainer{ Primitive2DReference(
+                new TransparencePrimitive2D(std::move(aMirrored), std::move(aMask))) };
         }
 
         Primitive2DContainer createEmbeddedDrawingMLEffectsPrimitive(

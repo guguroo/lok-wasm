@@ -20,6 +20,8 @@
 #ifndef INCLUDED_OOX_DRAWINGML_TEXTCHARACTERPROPERTIES_HXX
 #define INCLUDED_OOX_DRAWINGML_TEXTCHARACTERPROPERTIES_HXX
 
+#include <com/sun/star/uno/Sequence.hxx>
+#include <com/sun/star/beans/PropertyValue.hpp>
 #include <oox/helper/helper.hxx>
 #include <oox/helper/propertymap.hxx>
 #include <oox/drawingml/color.hxx>
@@ -70,6 +72,13 @@ struct TextCharacterProperties
     std::optional< sal_Int32 > moShadowDist;
     std::optional< sal_Int32 > moShadowDir;
     Color               maShadowColor;
+    /// LOWA: 文字の反射（a:effectLst の a:reflection）の属性（名前と値。値は整数か algn の文字列）
+    std::optional< css::uno::Sequence< css::beans::PropertyValue > > moReflection;
+    /// LOWA: 文字の内側の影（a:innerShdw）のぼかし・距離（EMU）・向き（1/60000 度）と色
+    std::optional< sal_Int32 > moInnerShadowBlur;
+    std::optional< sal_Int32 > moInnerShadowDist;
+    std::optional< sal_Int32 > moInnerShadowDir;
+    Color               maInnerShadowColor;
     std::optional<LineProperties> moTextOutlineProperties;
 
     FillProperties      maFillProperties;

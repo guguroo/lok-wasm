@@ -30,6 +30,9 @@
 #include <drawinglayer/primitive2d/softedgeprimitive2d.hxx>
 #include <drawinglayer/primitive2d/shadowprimitive2d.hxx>
 #include <drawinglayer/primitive2d/unifiedtransparenceprimitive2d.hxx>
+#include <drawinglayer/geometry/viewinformation2d.hxx>
+#include <drawinglayer/primitive2d/transparenceprimitive2d.hxx>
+#include <drawinglayer/primitive2d/PolyPolygonColorPrimitive2D.hxx>
 #include <basegfx/matrix/b2dhommatrixtools.hxx>
 #include <drawinglayer/attribute/sdrlineattribute.hxx>
 #include <basegfx/polygon/b2dpolygontools.hxx>
@@ -346,6 +349,99 @@ namespace sdr::contact
                                         std::move(aTextShadow), std::min(nTransparency, sal_Int32(100)) / 100.0)) };
                         aTextShadow.append(std::move(aWithTextGlow));
                         aWithTextGlow = std::move(aTextShadow);
+                    }
+                }
+
+                // LOWA: text reflection from the grab bag (LowaTextReflection): the text alone,
+                // mirrored around its own (ink) range, faded like a shape reflection
+                if (bHasText)
+                {
+                    css::uno::Any aGrabBag;
+                    GetCustomShapeObj().GetGrabBagItem(aGrabBag);
+                    css::uno::Sequence<css::beans::PropertyValue> aProps;
+                    css::uno::Sequence<css::beans::PropertyValue> aReflection;
+                    bool bFound(false);
+                    if (aGrabBag >>= aProps)
+                        for (const auto& rProp : aProps)
+                            if (rProp.Name == "LowaTextReflection")
+                                bFound = (rProp.Value >>= aReflection);
+                    if (bFound)
+                    {
+                        drawinglayer::primitive2d::Primitive2DContainer aText{
+                            drawinglayer::primitive2d::createTextPrimitive(
+                                basegfx::B2DPolyPolygon(basegfx::utils::createUnitPolygon()),
+                                aTextBoxMatrix, aAttribute.getText(),
+                                drawinglayer::attribute::SdrLineAttribute(), false, bWordWrap) };
+                        const basegfx::B2DRange aTextRange(
+                            aText.getB2DRange(drawinglayer::geometry::ViewInformation2D()));
+                        aWithTextGlow.append(drawinglayer::primitive2d::createReflectionFromAttribs(
+                            aText, aReflection, aTextRange,
+                            GetCustomShapeObj().getSdrModelFromSdrObject().GetScaleUnit() == MapUnit::MapTwip
+                                ? 1.0 / 635.0 : 1.0 / 360.0));
+                    }
+                }
+
+                // LOWA: text inner shadow from the grab bag (LowaTextInnerShadow), built with
+                // transparence masks since the letters' outlines are not at hand here
+                if (bHasText)
+                {
+                    css::uno::Any aGrabBag;
+                    GetCustomShapeObj().GetGrabBagItem(aGrabBag);
+                    css::uno::Sequence<css::beans::PropertyValue> aProps;
+                    css::uno::Sequence<css::beans::PropertyValue> aInner;
+                    if (aGrabBag >>= aProps)
+                        for (const auto& rProp : aProps)
+                            if (rProp.Name == "LowaTextInnerShadow")
+                                rProp.Value >>= aInner;
+                    if (aInner.hasElements())
+                    {
+                        sal_Int32 nBlurEmu(0), nDistEmu(0), nDir(0), nColor(0), nTransparency(0);
+                        for (const auto& rProp : aInner)
+                        {
+                            if (rProp.Name == "BlurEmu") rProp.Value >>= nBlurEmu;
+                            else if (rProp.Name == "DistEmu") rProp.Value >>= nDistEmu;
+                            else if (rProp.Name == "Dir") rProp.Value >>= nDir;
+                            else if (rProp.Name == "Color") rProp.Value >>= nColor;
+                            else if (rProp.Name == "Transparency") rProp.Value >>= nTransparency;
+                        }
+                        const double fEmuToModel(
+                            GetCustomShapeObj().getSdrModelFromSdrObject().GetScaleUnit() == MapUnit::MapTwip
+                                ? 1.0 / 635.0 : 1.0 / 360.0);
+                        const double fBlur(nBlurEmu * fEmuToModel);
+                        const double fDist(nDistEmu * fEmuToModel);
+                        const double fDirRad(basegfx::deg2rad(nDir / 60000.0));
+                        drawinglayer::primitive2d::Primitive2DContainer aText{
+                            drawinglayer::primitive2d::createTextPrimitive(
+                                basegfx::B2DPolyPolygon(basegfx::utils::createUnitPolygon()),
+                                aTextBoxMatrix, aAttribute.getText(),
+                                drawinglayer::attribute::SdrLineAttribute(), false, bWordWrap) };
+                        basegfx::B2DRange aRange(aText.getB2DRange(drawinglayer::geometry::ViewInformation2D()));
+                        aRange.grow(fDist + 2.0 * fBlur + 1.0);
+                        const basegfx::B2DPolyPolygon aRect(basegfx::utils::createPolygonFromRect(aRange));
+                        const basegfx::BColor aBlack(0.0, 0.0, 0.0), aWhite(1.0, 1.0, 1.0);
+                        using namespace drawinglayer::primitive2d;
+                        // mask 1: transparent where the letters, moved against the shadow, still are
+                        Primitive2DContainer aMask1{
+                            Primitive2DReference(new PolyPolygonColorPrimitive2D(aRect, aBlack)),
+                            Primitive2DReference(new ShadowPrimitive2D(
+                                basegfx::utils::createTranslateB2DHomMatrix(-fDist * cos(fDirRad), -fDist * sin(fDirRad)),
+                                aWhite, fBlur, Primitive2DContainer(aText))) };
+                        Primitive2DContainer aShadow{ Primitive2DReference(new TransparencePrimitive2D(
+                            Primitive2DContainer{ Primitive2DReference(new PolyPolygonColorPrimitive2D(
+                                aRect, ::Color(ColorTransparency, nColor).getBColor())) },
+                            std::move(aMask1))) };
+                        // mask 2: transparent outside the letters
+                        Primitive2DContainer aMask2{
+                            Primitive2DReference(new PolyPolygonColorPrimitive2D(aRect, aWhite)),
+                            Primitive2DReference(new ShadowPrimitive2D(
+                                basegfx::B2DHomMatrix(), aBlack, 0.0, std::move(aText))) };
+                        Primitive2DContainer aInnerShadow{ Primitive2DReference(
+                            new TransparencePrimitive2D(std::move(aShadow), std::move(aMask2))) };
+                        if (nTransparency > 0)
+                            aInnerShadow = Primitive2DContainer{ Primitive2DReference(
+                                new UnifiedTransparencePrimitive2D(
+                                    std::move(aInnerShadow), std::min(nTransparency, sal_Int32(100)) / 100.0)) };
+                        aWithTextGlow.append(std::move(aInnerShadow));
                     }
                 }
 

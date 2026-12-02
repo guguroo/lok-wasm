@@ -1372,11 +1372,11 @@ Reference< XShape > const & Shape::createAndInsert(
         aLineProperties.pushToPropMap( aShapeProps, rGraphicHelper, nLinePhClr, nLinePhClrTheme);
 
         // LOWA: LibreOffice can draw neither gradient nor compound (double, triple) lines. For a
-        // custom shape without arrows or dashes, keep what svx needs to draw them in the grab bag
-        // ("LowaLineFx", put below) and hide the core line.
+        // custom shape without arrows, keep what svx needs to draw them in the grab bag
+        // ("LowaLineFx", put below; dashes as "Dash") and hide the core line.
         std::vector<beans::PropertyValue> aLowaLineFx;
         if (aServiceName == "com.sun.star.drawing.CustomShape"
-            && aLineProperties.getLineStyle() == drawing::LineStyle_SOLID)
+            && aLineProperties.getLineStyle() != drawing::LineStyle_NONE)
         {
             const sal_Int32 nCmpd = aLineProperties.moLineCompound.value_or(XML_sng);
             const bool bCompound = nCmpd == XML_dbl || nCmpd == XML_thickThin
@@ -1448,7 +1448,21 @@ Reference< XShape > const & Shape::createAndInsert(
                     comphelper::makePropertyValue(u"Path"_ustr,
                                                   rLnFill.maGradientProps.moGradientPath.has_value()),
                 };
-                aShapeProps.setProperty(ShapeProperty::LineStyle, drawing::LineStyle_NONE);
+                // dashes: as pushToPropMap made them (relative to the line width, or 1/100 mm).
+                // A dash that is not at hand (a named one) leaves the line to the core
+                bool bTakeOver = true;
+                if (aLineProperties.getLineStyle() == drawing::LineStyle_DASH)
+                {
+                    drawing::LineDash aDash;
+                    if (aShapeProps.hasProperty(PROP_LineDash) && (aShapeProps.getProperty(PROP_LineDash) >>= aDash))
+                        aLowaLineFx.push_back(comphelper::makePropertyValue(u"Dash"_ustr, aDash));
+                    else
+                        bTakeOver = false;
+                }
+                if (bTakeOver)
+                    aShapeProps.setProperty(ShapeProperty::LineStyle, drawing::LineStyle_NONE);
+                else
+                    aLowaLineFx.clear();
             }
         }
         EffectProperties aEffectProperties = getActualEffectProperties(pTheme);
@@ -1865,6 +1879,51 @@ Reference< XShape > const & Shape::createAndInsert(
                         break;
                     }
                     if (bLowaTextShadow)
+                        break;
+                }
+            }
+
+            // LOWA: text reflection (the first run of the shape's text that has one)
+            if (mpTextBody && aServiceName == "com.sun.star.drawing.CustomShape")
+            {
+                bool bReflectionDone(false);
+                for (const auto& pPara : mpTextBody->getParagraphs())
+                {
+                    for (const auto& pRun : pPara->getRuns())
+                    {
+                        const TextCharacterProperties& rRunProps = pRun->getTextCharacterProperties();
+                        if (!rRunProps.moReflection.has_value())
+                            continue;
+                        putPropertyToGrabBag(u"LowaTextReflection"_ustr, uno::Any(rRunProps.moReflection.value()));
+                        bReflectionDone = true;
+                        break;
+                    }
+                    if (bReflectionDone)
+                        break;
+                }
+            }
+
+            // LOWA: text inner shadow (the first run of the shape's text that has one)
+            if (mpTextBody && aServiceName == "com.sun.star.drawing.CustomShape")
+            {
+                bool bInnerShadowDone(false);
+                for (const auto& pPara : mpTextBody->getParagraphs())
+                {
+                    for (const auto& pRun : pPara->getRuns())
+                    {
+                        const TextCharacterProperties& rRunProps = pRun->getTextCharacterProperties();
+                        if (!rRunProps.moInnerShadowDist.has_value() || !rRunProps.maInnerShadowColor.isUsed())
+                            continue;
+                        putPropertyToGrabBag(u"LowaTextInnerShadow"_ustr, uno::Any(comphelper::InitPropertySequence({
+                            { "BlurEmu", uno::Any(rRunProps.moInnerShadowBlur.value_or(0)) },
+                            { "DistEmu", uno::Any(rRunProps.moInnerShadowDist.value_or(0)) },
+                            { "Dir", uno::Any(rRunProps.moInnerShadowDir.value_or(0)) },
+                            { "Color", uno::Any(sal_Int32(rRunProps.maInnerShadowColor.getColor(rGraphicHelper))) },
+                            { "Transparency", uno::Any(sal_Int32(rRunProps.maInnerShadowColor.getTransparency())) } })));
+                        bInnerShadowDone = true;
+                        break;
+                    }
+                    if (bInnerShadowDone)
                         break;
                 }
             }
