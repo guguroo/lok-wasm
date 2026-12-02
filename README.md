@@ -1,8 +1,8 @@
 # LOWA — LibreOffice WASM build for in-browser Office-to-PDF conversion
 
 This branch (`lowa-fixes`) is a fork of [coparse-inc/lok-wasm](https://github.com/coparse-inc/lok-wasm)
-(LibreOffice built as WebAssembly with the LibreOffice Kit), with the changes needed to convert **docx and
-xlsx documents to PDF entirely inside a web browser**. It is the "LOWA" build used by
+(LibreOffice built as WebAssembly with the LibreOffice Kit), with the changes needed to convert **docx, xlsx
+and pptx documents to PDF entirely inside a web browser**. It is the "LOWA" build used by
 a browser-only PDF editing tool: the output (`soffice.wasm` and friends) is loaded
 in a Web Worker and no document ever leaves the user's computer.
 
@@ -15,18 +15,23 @@ The original `lok-wasm` README is kept unchanged [below](#upstream-readme-copars
 
 | Format | Result |
 |---|---|
-| docx → PDF | Works. Compared with Microsoft Word's own PDF output: same page count and fonts, the same gap between Japanese and Latin text, and almost all line breaks (a few differ where a line ends within a fraction of a point of the right margin). |
-| xlsx → PDF | Works (multiple sheets, merged cells, number formats, print ranges, Japanese fonts). |
+| docx → PDF | Works. Compared with Microsoft Word's own PDF output: same page count and fonts, the same gap between Japanese and Latin text, and almost all line breaks (a few differ where a line ends within a fraction of a point of the right margin). Word 2010 text effects (w14 gradient fill, outline, glow, shadow, reflection) are drawn as well. |
+| xlsx → PDF | Works (multiple sheets, merged cells, number formats, print ranges, Japanese fonts, DrawingML shapes and charts). |
 | pptx → PDF | Works. It used to terminate (`std::terminate`) because the 64KB default main stack overflowed during the pptx import; the stack is now 16MB (see below). |
 | ods → PDF | **Not supported.** The cell contents are silently missing from the PDF. |
 
-Only the Calc and Writer import paths matter for the intended use; everything else in LibreOffice is
-untouched or best-effort.
+Only the Calc, Writer and Impress import paths and the PDF export matter for the intended use; everything else
+in LibreOffice is untouched or best-effort.
+
+DrawingML effects (fills, lines, shadows, glow, reflection and text effects) and OOXML charts were compared
+one by one with the PDFs that Word, Excel and PowerPoint write; most are now drawn close to Office (see
+[What differs from upstream](#what-differs-from-upstream)). **Not implemented on purpose:** bevel and
+3-D rotation / extrusion (`a:sp3d`, `a:scene3d`), which still come out flat.
 
 ## What differs from upstream
 
 The base is upstream `main` at commit `6d556be` (`VERSION` v0.2.3). `git diff 6d556be lowa-fixes -- . ':!README.md'`
-lists every change (27 files). In short:
+lists every change (62 files). In short:
 
 **Fixes for docx/xlsx → PDF**
 - `desktop/source/lib/init.cxx`: documents were loaded with a hard-coded `FilterName="MS Word 2007 XML"`, so
@@ -46,14 +51,53 @@ lists every change (27 files). In short:
 - `filter/source/config/cache/typedetection.cxx`: type-detection diagnostics, only active when the
   `LOWA_DIAG` environment variable is set.
 
-**Closer to Office for DrawingML fills** (docx, xlsx and pptx alike; compared with the PDFs that Word, Excel and PowerPoint write)
-- `oox/inc/drawingml/presetpatterns.hxx`, `oox/source/drawingml/fillproperties.cxx`: preset pattern fills use Office's
-  8x8 motifs (all 54) tiled at Office's cell size, instead of LibreOffice hatches.
-- `oox/source/drawingml/fillproperties.cxx`: path gradients whose focus is not the centre (PowerPoint "from corner")
-  are drawn into a bitmap as DrawingML defines them; LibreOffice's rectangular gradient only filled a quarter.
-  Two-stop gradients get extra stops so colours blend in linear light with a smoothstep, as Office does.
-- `oox/source/drawingml/textcharacterproperties*.cxx`: a text run's outer shadow (`a:effectLst/a:outerShdw`) becomes
-  LibreOffice's character shadow (no blur, colour or distance).
+**Closer to Office for DrawingML effects** (docx, xlsx and pptx alike; compared with the PDFs that Word, Excel and PowerPoint write)
+
+Most of these are kept by oox in the shape's grab bag (entries named `Lowa…`, e.g. `LowaLineFx`, `LowaTextGlow`)
+and drawn by svx, because LibreOffice's own model has no place for them.
+
+- Fills
+  - `oox/inc/drawingml/presetpatterns.hxx`, `oox/source/drawingml/fillproperties.cxx`: preset pattern fills use
+    Office's 8x8 motifs (all 54) tiled at Office's cell size, instead of LibreOffice hatches.
+  - `oox/source/drawingml/fillproperties.cxx`: path gradients whose focus is not the centre (PowerPoint "from
+    corner") are drawn into a bitmap as DrawingML defines them; LibreOffice's rectangular gradient only filled a
+    quarter. Two-stop gradients get extra stops so colours blend in linear light with a smoothstep, as Office does.
+- Lines (`oox/source/drawingml/shape.cxx`, `svx/source/sdr/contact/viewcontactofsdrobjcustomshape.cxx`,
+  `viewcontactofsdredgeobj.cxx`, `svx/source/sdr/primitive2d/lowachartfx.cxx`)
+  - Gradient lines and compound lines (double, triple, thickThin 3:1:1, thinThick), dashed ones too, with their
+    arrow heads in the line's gradient, on custom shapes, connectors and line shapes. LibreOffice has neither and
+    drew the first gradient colour as a single line.
+- Shape and picture effects (`svx/source/sdr/contact/viewcontactofsdrobjcustomshape.cxx`, `viewcontactofgraphic.cxx`,
+  `svx/source/sdr/primitive2d/sdrdecompositiontools.cxx`)
+  - Reflection (`a:reflection`) and inner shadow (`a:innerShdw`): oox only kept them in the grab bag.
+    Reflections are cut at `endPos` like Office.
+  - Perspective (skewed) outer shadows (`kx`/`ky`): LibreOffice can scale but not skew a shadow.
+  - Glow at 0.8 of the radius and shadow blur at 0.55 of `blurRad`, as measured in PowerPoint's PDF. The helper
+    objects of a custom shape no longer glow too (the glow was twice as wide).
+  - `writerfilter/source/dmapper/GraphicImport.cxx`: a docx picture with only a glow stays a shape, so the glow is drawn.
+- Text in DrawingML shapes (`oox/source/drawingml/textcharacterproperties*.cxx`, svx view contacts)
+  - Shadow with its blur, colour and offset (it used to be LibreOffice's fixed grey character shadow), glow, soft
+    edge, reflection and inner shadow. Glow and blurred shadow spread with the text size as in PowerPoint and are
+    drawn over the shape's fill. Text in table cells keeps the character shadow.
+- Text paint in the PDF export (`include/vcl/lowatextpaint.hxx`, `vcl/source/gdi/pdfwriter_impl.cxx`)
+  - LibreOffice text has one colour. oox (and writerfilter for docx `w14:textFill` / `w14:textOutline`) registers
+    the run's paint in a table and gives the run a *marker colour*; the PDF export paints text of that colour with
+    the paint and keeps it text: gradients (a shading, blended like Office), preset patterns, pictures, no fill
+    and solid or gradient outlines. Gradients span the whole line (PowerPoint, Excel) or the run's part of each
+    line (Word).
+- docx `w14` text effects (`writerfilter/source/dmapper/DomainMapper.cxx`, `ThemeHandler.hxx`, PDF export)
+  - Glow, blurred shadow and reflection are drawn under the text from the glyph outlines, faded and spread with the
+    text size as measured in Word's PDF; the reflection is mirrored at the baseline. `w14:schemeClr` and its colour
+    transforms are resolved from the document theme. `w14:shadow` also sets the character shadow.
+
+**Closer to Excel for OOXML charts** (`chart2/`, `oox/source/drawingml/chart/`, `svx/source/sdr/primitive2d/lowachartfx.cxx`)
+- Value axes (also the X axis of scatter charts): Excel's "start at zero" rules, 5% of the range beyond the data,
+  and Excel's rule for the number of main intervals (`chart2/source/view/axes/ScaleAutomatism.cxx`).
+- Markers: the marker outline is drawn outside the marker, as Office does, in its own colour.
+- Effects: chart2 has no settings for shadow, glow, soft edge, arrows or gradient / compound lines. The chart
+  import puts them into a new `LowaEffects` property (`chart2/source/inc/LowaEffects.hxx`) of data series and
+  points, the wall and the page background, and svx draws them. Pie segment shadows and glows are drawn below all
+  segments. `svx/source/sdr/properties/textproperties.cxx` keeps the glow and soft edge items, which were dropped.
 
 **Build configuration** (not LibreOffice source)
 - `distro-configs/CPWASM-LOKit.conf`: build Calc as well (upstream only builds Writer), `--disable-werror`.
@@ -70,6 +114,9 @@ lists every change (27 files). In short:
 **Small changes for Impress on Emscripten** (made while chasing the pptx crash; kept as they are):
 `sd/source/ui/annotations/annotationwindow.cxx`, `sd/source/ui/inc/unomodel.hxx`, `sd/source/ui/view/drviewsk.cxx`,
 `starmath/source/edit.cxx`, `sfx2/source/view/frmload.cxx`.
+
+The measurements behind these numbers, the test documents and side-by-side images are kept in the
+[lowa-poc](https://github.com/guguroo/lowa-poc) repository (`EXPERIMENTS.md`, `effects-check/`).
 
 ## Building
 
@@ -106,6 +153,8 @@ The result is in `libreoffice-core/instdir/program/`: `soffice.wasm`, `soffice.m
 - `main` — tracks upstream `coparse-inc/lok-wasm` unchanged.
 - `lowa-fixes` — this branch: upstream plus the changes above. Do not push to `main`: the workflows inherited from
   upstream build and release from there.
+- `claude/project-thread-*` — working branches. New fixes land there first and `lowa-fixes` is fast-forwarded
+  once they are built, tested and taken into the browser tool.
 
 ## License
 
