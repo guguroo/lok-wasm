@@ -18,7 +18,10 @@
 // "LowaChartLineFx" for gradient / compound lines). The chart view sets them on the shapes it creates
 // for data series, data points, the wall and the page background (applyLowaEffects in
 // PropertyMapper); svx draws them.
-// Only data points / series (DataPointProperties), Wall and PageBackground have the property.
+// Only data points / series (DataPointProperties), Wall and PageBackground have the property, and
+// Axis, where it holds "LowaBaseFontHeight" (double, points): the base font size of the chart, which
+// the view uses to space the automatic major ticks (VCartesianAxis::estimateMaximumAutoMainIncrementCount;
+// set by oox AxisConverter from ObjectFormatter::getLowaBaseFontHeight).
 
 #include "FastPropertyIdRanges.hxx"
 

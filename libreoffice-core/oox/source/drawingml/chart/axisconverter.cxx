@@ -43,6 +43,8 @@
 #include <oox/token/properties.hxx>
 #include <oox/token/tokens.hxx>
 #include <comphelper/processfactory.hxx>
+#include <comphelper/propertyvalue.hxx>
+#include <com/sun/star/beans/PropertyValue.hpp>
 #include <osl/diagnose.h>
 
 namespace oox::drawingml::chart {
@@ -173,6 +175,10 @@ void AxisConverter::convertFromModel(const Reference<XCoordinateSystem>& rxCoord
         rFormatter.convertFormatting( aAxisProp, mrModel.mxShapeProp, mrModel.mxTextProp, OBJECTTYPE_AXIS );
         // tick label rotation
         ObjectFormatter::convertTextRotation( aAxisProp, mrModel.mxTextProp, true );
+        // LOWA: the base font size for the automatic major ticks (chart2 LowaEffects.hxx, VCartesianAxis)
+        aAxisProp.setProperties( Sequence< OUString >{ u"LowaEffects"_ustr },
+            Sequence< Any >{ Any( Sequence< css::beans::PropertyValue >{
+                comphelper::makePropertyValue( u"LowaBaseFontHeight"_ustr, rFormatter.getLowaBaseFontHeight() ) } ) } );
 
         // tick mark style
         aAxisProp.setProperty( PROP_MajorTickmarks, lclGetTickMark( mrModel.mnMajorTickMark ) );

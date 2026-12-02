@@ -139,6 +139,11 @@ public:
                             ObjectType eObjType,
                             sal_Int32 nSeriesIdx );
 
+    /** LOWA: the base font size (points) of the chart, which Office uses to space the automatic major
+        ticks of a value axis: the size in the chart space text properties (c:chartSpace/c:txPr), else
+        the size Office uses for chart text by default (18pt in PowerPoint, 10pt in Excel and Word). */
+    double              getLowaBaseFontHeight() const;
+
     /** Returns true, if the passed shape properties have automatic fill mode. */
     static bool         isAutomaticFill( const ModelRef< Shape >& rxShapeProp );
 

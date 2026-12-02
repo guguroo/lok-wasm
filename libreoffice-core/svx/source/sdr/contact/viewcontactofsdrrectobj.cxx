@@ -73,13 +73,18 @@ void ViewContactOfSdrRectObj::createViewIndependentPrimitive2DSequence(drawingla
 
     // LOWA: DrawingML effects of the OOXML chart area and plot area (oox objectformatter.cxx, chart2
     // PropertyMapper::applyLowaEffects): gradient / compound frame lines, glow and soft edge, which
-    // SdrRectanglePrimitive2D does not draw (lowachartfx.hxx). Only for rectangles without text.
+    // SdrRectanglePrimitive2D does not draw, and the shadow of a chart area without fill
+    // (lowachartfx.hxx). Only for rectangles without text.
     drawinglayer::primitive2d::LowaLineFx aLowaLineFx;
     const bool bLowaLineFx(drawinglayer::primitive2d::lowaGetLineFx(GetRectObj(), aLowaLineFx));
     // the effects also for a line without core line and fill (the line fx hides the core line)
     const drawinglayer::attribute::SdrLineFillEffectsTextAttribute aLowaEffects(
         drawinglayer::primitive2d::createNewSdrLineFillEffectsTextAttribute(rItemSet, GetRectObj().getText(0), true));
-    if ((bLowaLineFx || drawinglayer::primitive2d::lowaHasGlowOrSoftEdge(aLowaEffects)) && !GetRectObj().HasText())
+    // a chart area without fill casts the shadow of the whole rectangle in Office (lowachartfx.hxx)
+    const bool bLowaAreaShadow(!aLowaEffects.getShadow().isDefault()
+        && drawinglayer::primitive2d::lowaIsChartAreaWithoutFill(GetRectObj(), rItemSet));
+    if ((bLowaLineFx || bLowaAreaShadow || drawinglayer::primitive2d::lowaHasGlowOrSoftEdge(aLowaEffects))
+        && !GetRectObj().HasText())
     {
         using namespace drawinglayer::primitive2d;
         const drawinglayer::attribute::SdrLineFillEffectsTextAttribute aAttributeNoShadow(
@@ -96,7 +101,14 @@ void ViewContactOfSdrRectObj::createViewIndependentPrimitive2DSequence(drawingla
             aContent.append(lowaCreateLineFx(GetRectObj(), basegfx::B2DPolyPolygon(aOutline),
                                              aLowaLineFx, rItemSet));
         }
-        aContent = lowaEmbedEffects(std::move(aContent), aLowaEffects);
+        aContent = lowaEmbedEffects(std::move(aContent), aLowaEffects, !bLowaAreaShadow);
+        if (bLowaAreaShadow)
+        {
+            // the shadow behind everything else
+            Primitive2DContainer aShadow(lowaCreateChartAreaShadow(aObjectMatrix, aLowaEffects.getShadow()));
+            aShadow.append(std::move(aContent));
+            aContent = std::move(aShadow);
+        }
         for (auto& rPrimitive : aContent)
             rVisitor.visit(rPrimitive);
         return;

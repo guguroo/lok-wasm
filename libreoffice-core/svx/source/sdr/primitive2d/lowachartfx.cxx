@@ -29,7 +29,12 @@
 #include <drawinglayer/attribute/sdrlinestartendattribute.hxx>
 #include <drawinglayer/primitive2d/PolyPolygonColorPrimitive2D.hxx>
 #include <drawinglayer/primitive2d/PolyPolygonGradientPrimitive2D.hxx>
+#include <drawinglayer/primitive2d/maskprimitive2d.hxx>
 #include <drawinglayer/primitive2d/unifiedtransparenceprimitive2d.hxx>
+#include <drawinglayer/attribute/sdrshadowattribute.hxx>
+#include <basegfx/matrix/b2dhommatrix.hxx>
+#include <com/sun/star/drawing/FillStyle.hpp>
+#include <svx/xfillit0.hxx>
 #include <tools/color.hxx>
 
 #include <algorithm>
@@ -216,7 +221,8 @@ bool lowaHasGlowOrSoftEdge(const attribute::SdrLineFillEffectsTextAttribute& rAt
 }
 
 Primitive2DContainer lowaEmbedEffects(Primitive2DContainer&& rContent,
-                                      const attribute::SdrLineFillEffectsTextAttribute& rAttribute)
+                                      const attribute::SdrLineFillEffectsTextAttribute& rAttribute,
+                                      bool bWithShadow)
 {
     Primitive2DContainer aContent(std::move(rContent));
     if (rAttribute.getSoftEdgeRadius() > 0)
@@ -224,9 +230,49 @@ Primitive2DContainer lowaEmbedEffects(Primitive2DContainer&& rContent,
     // glow before the shadow, so that the glow casts a shadow too (tdf#132199)
     if (!rAttribute.getGlow().isDefault())
         aContent = createEmbeddedGlowPrimitive(std::move(aContent), rAttribute.getGlow());
-    if (!rAttribute.getShadow().isDefault())
+    if (bWithShadow && !rAttribute.getShadow().isDefault())
         aContent = createEmbeddedShadowPrimitive(std::move(aContent), rAttribute.getShadow());
     return aContent;
+}
+
+bool lowaIsChartAreaWithoutFill(const SdrObject& rObject, const SfxItemSet& rItemSet)
+{
+    // chart2 ChartView formatPage: ObjectIdentifier::createClassifiedIdentifier( OBJECTTYPE_PAGE, u"" )
+    if (!rObject.GetName().startsWith("CID/Page="))
+        return false;
+    return rItemSet.Get(XATTR_FILLSTYLE).GetValue() == css::drawing::FillStyle_NONE;
+}
+
+Primitive2DContainer lowaCreateChartAreaShadow(const basegfx::B2DHomMatrix& rObjectMatrix,
+                                               const attribute::SdrShadowAttribute& rShadow)
+{
+    if (rShadow.isDefault())
+        return Primitive2DContainer();
+
+    // the filled rectangle casts the shadow
+    basegfx::B2DPolygon aRect(basegfx::utils::createUnitPolygon());
+    aRect.transform(rObjectMatrix);
+    const Primitive2DContainer aFilled{ Primitive2DReference(new PolyPolygonColorPrimitive2D(
+        basegfx::B2DPolyPolygon(aRect), basegfx::BColor(0.0, 0.0, 0.0))) };
+    Primitive2DContainer aShadowAndContent(createEmbeddedShadowPrimitive(
+        Primitive2DContainer(aFilled), rShadow, rObjectMatrix, &aFilled));
+    // the first is the shadow, the last the filled rectangle itself (not drawn)
+    if (aShadowAndContent.size() < 2)
+        return Primitive2DContainer();
+    Primitive2DContainer aShadow;
+    for (size_t i = 0; i + 1 < aShadowAndContent.size(); ++i)
+        aShadow.push_back(aShadowAndContent[i]);
+
+    // only outside of the rectangle: a large frame with the rectangle as its hole
+    basegfx::B2DRange aOuterRange(aRect.getB2DRange());
+    aOuterRange.grow(std::max(aOuterRange.getWidth(), aOuterRange.getHeight()));
+    basegfx::B2DPolygon aOuter(basegfx::utils::createPolygonFromRect(aOuterRange));
+    basegfx::B2DPolygon aHole(aRect);
+    if (basegfx::utils::getOrientation(aOuter) == basegfx::utils::getOrientation(aHole))
+        aHole.flip();
+    basegfx::B2DPolyPolygon aMask(aOuter);
+    aMask.append(aHole);
+    return Primitive2DContainer{ Primitive2DReference(new MaskPrimitive2D(std::move(aMask), std::move(aShadow))) };
 }
 }
 

@@ -24,7 +24,8 @@
 
 class SdrObject;
 class SfxItemSet;
-namespace drawinglayer::attribute { class SdrLineFillEffectsTextAttribute; }
+namespace basegfx { class B2DHomMatrix; }
+namespace drawinglayer::attribute { class SdrLineFillEffectsTextAttribute; class SdrShadowAttribute; }
 
 namespace drawinglayer::primitive2d
 {
@@ -52,9 +53,23 @@ Primitive2DContainer lowaCreateLineFx(const SdrObject& rObject, const basegfx::B
                                       const LowaLineFx& rFx, const SfxItemSet& rItemSet);
 
 /** Adds soft edge, glow and then the shadow of rAttribute around rContent (which must have been
-    created without shadow), in the order custom shapes use. */
+    created without shadow), in the order custom shapes use. bWithShadow false leaves the shadow out
+    (the caller draws it, see lowaCreateChartAreaShadow). */
 Primitive2DContainer lowaEmbedEffects(Primitive2DContainer&& rContent,
-                                      const attribute::SdrLineFillEffectsTextAttribute& rAttribute);
+                                      const attribute::SdrLineFillEffectsTextAttribute& rAttribute,
+                                      bool bWithShadow = true);
+
+/** True if rObject is the chart area (the page background of a chart, named "CID/Page=" by the
+    chart view) and has no fill. Office draws the outer shadow of such a chart area as the shadow of
+    the whole rectangle, outside of it only; the core draws the shadow of the (empty) fill and line,
+    so nothing. */
+bool lowaIsChartAreaWithoutFill(const SdrObject& rObject, const SfxItemSet& rItemSet);
+
+/** The outer shadow of the rectangle rObjectMatrix (the unit square transformed) as Office draws it
+    for a chart area without fill: the shadow of the filled rectangle, clipped to the outside of the
+    rectangle (the inside stays clear, as in PowerPoint's PDF: lowa-poc effects-check/fx2-charts-ppt.pdf). */
+Primitive2DContainer lowaCreateChartAreaShadow(const basegfx::B2DHomMatrix& rObjectMatrix,
+                                               const attribute::SdrShadowAttribute& rShadow);
 }
 
 /* vim:set shiftwidth=4 softtabstop=4 expandtab: */

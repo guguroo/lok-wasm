@@ -38,6 +38,7 @@
 #include <VSeriesPlotter.hxx>
 #include <DataTableView.hxx>
 #include <ChartModel.hxx>
+#include <LowaEffects.hxx>
 
 #include <comphelper/scopeguard.hxx>
 
@@ -1611,19 +1612,39 @@ sal_Int32 VCartesianAxis::estimateMaximumAutoMainIncrementCount()
     if( nSingleNeeded>0 )
         nRet = nTotalAvailable/nSingleNeeded;
 
-    // LOWA: on a value axis, count the intervals the way Excel does (lowa-poc EXP-20261201-chart2, measured with
-    // label sizes 8-18pt): an interval must be at least 3.56 x the label font size long on a horizontal axis and
-    // max(17.3pt, 1.2 x the font size) on a vertical one; 6 intervals are always allowed and 15 at most.
+    // LOWA: on a value axis, count the intervals the way Office does (lowa-poc EXP-20261201-chart2, measured in
+    // Excel with label sizes 8-18pt; EXP-20261202-chart4 for PowerPoint and Word): an interval must be at least
+    // 3.56 x the label font size long on a horizontal axis, and 6 intervals are always allowed there; on a vertical
+    // axis at least max(17.3pt, 1.2 x the label font size, 1.2 x the base font size of the chart), where the base
+    // size is the chart's own text size or Office's default for chart text (18pt in PowerPoint, 10pt in Excel and
+    // Word; oox ObjectFormatter::getLowaBaseFontHeight). 15 intervals at most.
     // Upstream divided the axis length by the widest (or tallest) label, which was too fine horizontally.
     if( m_aAxisProperties.m_nAxisType == css::chart2::AxisType::REALNUMBER && !m_bUseTextLabels
         && m_aAxisProperties.m_xAxisModel.is() )
     {
         float fCharHeight = 10.0f;
         m_aAxisProperties.m_xAxisModel->getPropertyValue( u"CharHeight"_ustr ) >>= fCharHeight;
-        const double fIntervalPt = bHorizontal ? 3.56 * fCharHeight : std::max( 17.3, 1.2 * fCharHeight );
+        double fBaseHeight = 10.0;
+        uno::Sequence< beans::PropertyValue > aLowaSettings;
+        try
+        {
+            if( m_aAxisProperties.m_xAxisModel->getPropertyValue( LowaEffects::PROPERTY_NAME ) >>= aLowaSettings )
+                for( const beans::PropertyValue& rSetting : aLowaSettings )
+                    if( rSetting.Name == "LowaBaseFontHeight" )
+                        rSetting.Value >>= fBaseHeight;
+        }
+        catch( const uno::Exception& )
+        {
+        }
         // axis length is in 1/100 mm
         const double fAvailablePt = nTotalAvailable * 72.0 / 2540.0;
-        nRet = std::clamp<sal_Int32>( static_cast<sal_Int32>( fAvailablePt / fIntervalPt ), 6, 15 );
+        if( bHorizontal )
+            nRet = std::clamp<sal_Int32>( static_cast<sal_Int32>( fAvailablePt / ( 3.56 * fCharHeight ) ), 6, 15 );
+        else
+        {
+            const double fIntervalPt = std::max( { 17.3, 1.2 * fCharHeight, 1.2 * fBaseHeight } );
+            nRet = std::min<sal_Int32>( static_cast<sal_Int32>( fAvailablePt / fIntervalPt ), 15 );
+        }
     }
 
     if ( nMaxSameLabel > 0 )

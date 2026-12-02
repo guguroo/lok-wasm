@@ -28,6 +28,7 @@
 #include <osl/diagnose.h>
 #include <rtl/strbuf.hxx>
 #include <oox/core/xmlfilterbase.hxx>
+#include <oox/ppt/pptimport.hxx>
 #include <drawingml/fillproperties.hxx>
 #include <drawingml/lineproperties.hxx>
 #include "../effectproperties.hxx"
@@ -732,6 +733,7 @@ struct ObjectFormatterData
     Locale              maEnUsLocale;           /// Locale struct containing en-US.
     Locale              maFromLocale;           /// Empty locale struct.
     sal_Int32           mnMaxSeriesIdx;         /// Maximum series index used for color cycling/fading.
+    ModelRef< TextBody > mxGlobalTextProp;      /// LOWA: global chart text formatting (c:chartSpace/c:txPr).
 
     explicit            ObjectFormatterData(
                             const XmlFilterBase& rFilter,
@@ -1163,7 +1165,8 @@ ObjectFormatterData::ObjectFormatterData( const XmlFilterBase& rFilter, const Re
     mrFilter( rFilter ),
     maModelObjHelper( Reference< XMultiServiceFactory >( rxChartDoc, UNO_QUERY ) ),
     maEnUsLocale( "en", "US", OUString() ),
-    mnMaxSeriesIdx( -1 )
+    mnMaxSeriesIdx( -1 ),
+    mxGlobalTextProp( rChartSpace.mxTextProp )
 {
     for(auto const &rEntry : spObjTypeFormatEntries)
         maTypeFormatters[ rEntry.meObjType ] = std::make_shared<ObjectTypeFormatter>( *this, rEntry, rChartSpace, rEntry.meObjType );
@@ -1193,6 +1196,16 @@ ObjectFormatter::ObjectFormatter( const XmlFilterBase& rFilter, const Reference<
 
 ObjectFormatter::~ObjectFormatter()
 {
+}
+
+double ObjectFormatter::getLowaBaseFontHeight() const
+{
+    if( const TextCharacterProperties* pTextProps = lclGetTextProperties( mxData->mxGlobalTextProp ) )
+        if( pTextProps->moHeight.has_value() )
+            return pTextProps->moHeight.value() / 100.0;
+    // the default size of chart text in each Office application
+    const bool bPowerPoint = dynamic_cast< const ::oox::ppt::PowerPointImport* >( &mxData->mrFilter ) != nullptr;
+    return bPowerPoint ? 18.0 : 10.0;
 }
 
 void ObjectFormatter::setMaxSeriesIndex( sal_Int32 nMaxSeriesIdx )

@@ -29,6 +29,7 @@
 #include <ModifyListenerHelper.hxx>
 #include <Title.hxx>
 #include <unonames.hxx>
+#include <LowaEffects.hxx>
 
 #include <com/sun/star/chart/ChartAxisArrangeOrderType.hpp>
 #include <com/sun/star/chart/ChartAxisLabelPosition.hpp>
@@ -255,6 +256,8 @@ namespace
             ::chart::CharacterProperties::AddPropertiesToVector( aProperties );
             ::chart::LinePropertiesHelper::AddPropertiesToVector( aProperties );
             ::chart::UserDefinedProperties::AddPropertiesToVector( aProperties );
+            // LOWA: settings from the OOXML import (the base font size for the automatic ticks)
+            ::chart::LowaEffects::AddPropertiesToVector( aProperties );
 
             std::sort( aProperties.begin(), aProperties.end(),
                          ::chart::PropertyNameLess() );
