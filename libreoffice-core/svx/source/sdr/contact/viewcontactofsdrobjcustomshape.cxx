@@ -246,8 +246,21 @@ namespace sdr::contact
                             if (rProp.Name == "LowaTextSoftEdge")
                                 rProp.Value >>= nTextSoftEdgeEmu;
                 }
+                // LOWA: with a text glow or shadow, the shape is made without its text too: the
+                // glow and shadow go over the fill, then the text over them (drawn once)
+                bool bTextOverFx(false);
+                if (bHasText)
+                {
+                    css::uno::Any aGrabBag;
+                    GetCustomShapeObj().GetGrabBagItem(aGrabBag);
+                    css::uno::Sequence<css::beans::PropertyValue> aProps;
+                    if (aGrabBag >>= aProps)
+                        for (const auto& rProp : aProps)
+                            if (rProp.Name == "LowaTextGlow" || rProp.Name == "LowaTextShadow")
+                                bTextOverFx = true;
+                }
                 const drawinglayer::attribute::SdrEffectsTextAttribute aShapeAttribute(
-                    nTextSoftEdgeEmu > 0
+                    nTextSoftEdgeEmu > 0 || bTextOverFx
                         ? drawinglayer::attribute::SdrEffectsTextAttribute(
                               aAttribute.getShadow(), drawinglayer::attribute::SdrTextAttribute(),
                               aAttribute.getGlow(), aAttribute.getSoftEdgeRadius())
@@ -295,10 +308,10 @@ namespace sdr::contact
                                 aTextBoxMatrix, aAttribute.getText(),
                                 drawinglayer::attribute::SdrLineAttribute(), false, bWordWrap) };
                         aWithTextGlow = drawinglayer::primitive2d::Primitive2DContainer{
+                            xReference,
                             drawinglayer::primitive2d::Primitive2DReference(
                                 new drawinglayer::primitive2d::GlowPrimitive2D(
-                                    aGlowColor, fRadius, std::move(aText))),
-                            xReference };
+                                    aGlowColor, fRadius, std::move(aText))) };
                     }
                 }
 
@@ -347,10 +360,14 @@ namespace sdr::contact
                                 drawinglayer::primitive2d::Primitive2DReference(
                                     new drawinglayer::primitive2d::UnifiedTransparencePrimitive2D(
                                         std::move(aTextShadow), std::min(nTransparency, sal_Int32(100)) / 100.0)) };
-                        aTextShadow.append(std::move(aWithTextGlow));
-                        aWithTextGlow = std::move(aTextShadow);
+                        aWithTextGlow.insert(aWithTextGlow.begin() + 1, aTextShadow.begin(), aTextShadow.end());
                     }
                 }
+                if (bTextOverFx && nTextSoftEdgeEmu <= 0)
+                    aWithTextGlow.push_back(drawinglayer::primitive2d::createTextPrimitive(
+                        basegfx::B2DPolyPolygon(basegfx::utils::createUnitPolygon()),
+                        aTextBoxMatrix, aAttribute.getText(),
+                        drawinglayer::attribute::SdrLineAttribute(), false, bWordWrap));
 
                 // LOWA: text reflection from the grab bag (LowaTextReflection): the text alone,
                 // mirrored around its own (ink) range, faded like a shape reflection

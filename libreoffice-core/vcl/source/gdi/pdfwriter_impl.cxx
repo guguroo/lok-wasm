@@ -2306,8 +2306,17 @@ void PDFWriterImpl::drawLowaTextEffects(SalLayout& rLayout, const vcl::lowa::Tex
         lclSoft(aText, rFx.maGlowColor, rFx.mfGlowAlpha, rFx.mfGlowRadius * fPt);
     if (rFx.mbReflection)
     {
-        // mirrored around the bottom of the letters, in bands that fade out to endPos
-        const double fAxis = aRange.getMaxY() + rFx.mfReflDist * fPt / 2.0;
+        // mirrored around the baseline, as Word does (not around the bottom of the descenders),
+        // in bands that fade out to endPos; rotated text keeps the bottom of the letters
+        double fBase = aRange.getMaxY();
+        if (!m_aCurrentPDFState.m_aFont.GetOrientation())
+        {
+            basegfx::B2DPoint aBase(rLayout.DrawBase());
+            aBase *= GetInverseViewTransformation();
+            if (aBase.getY() > aRange.getMinY() && aBase.getY() < aRange.getMaxY())
+                fBase = aBase.getY();
+        }
+        const double fAxis = fBase + rFx.mfReflDist * fPt / 2.0;
         basegfx::B2DPolyPolygon aMirror(aText);
         basegfx::B2DHomMatrix aMatrix;
         aMatrix.translate(0.0, -fAxis);
