@@ -20,7 +20,6 @@
 #include <PropertyMapper.hxx>
 #include <LowaEffects.hxx>
 #include <o3tl/string_view.hxx>
-#include <algorithm>
 #include <com/sun/star/beans/PropertyValue.hpp>
 #include <com/sun/star/beans/XPropertySetInfo.hpp>
 #include <unonames.hxx>
@@ -133,15 +132,6 @@ bool PropertyMapper::hasLowaBehindEffects( const uno::Reference< beans::XPropert
     return false;
 }
 
-sal_Int32 PropertyMapper::getLowaGlowRadius( const uno::Reference< beans::XPropertySet >& xSource )
-{
-    sal_Int32 nRadius = 0;
-    for( const beans::PropertyValue& rEffect : lcl_getLowaEffects( xSource ) )
-        if( rEffect.Name == "GlowEffectRadius" )
-            rEffect.Value >>= nRadius;
-    return std::max< sal_Int32 >( nRadius, 0 );
-}
-
 void PropertyMapper::applyLowaEffects(
           SvxShape& rTarget
         , const uno::Reference< beans::XPropertySet >& xSource
@@ -153,7 +143,8 @@ void PropertyMapper::applyLowaEffects(
     {
         const bool bBehind = lcl_isShadowEffect( rEffect.Name ) || lcl_isGlowEffect( rEffect.Name );
         if( ( eParts == LowaEffectParts::Behind && !bBehind )
-            || ( eParts == LowaEffectParts::Front && bBehind ) )
+            || ( eParts == LowaEffectParts::Front && bBehind )
+            || ( eParts == LowaEffectParts::NoGlow && lcl_isGlowEffect( rEffect.Name ) ) )
             continue;
         try
         {

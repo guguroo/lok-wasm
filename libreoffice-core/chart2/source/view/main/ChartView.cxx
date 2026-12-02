@@ -1290,21 +1290,12 @@ void formatPage(
         tAnySequence aValues;
         PropertyMapper::getMultiPropertyListsFromValueMap( aNames, aValues, aNameValueMap );
 
-        // LOWA: Office makes the chart area smaller by the radius of its glow, so that the glow
-        // stays inside the chart frame (the glow ends at the frame and the outline is inside it).
-        awt::Size aPageSize( rPageSize );
-        awt::Point aPagePos( 0, 0 );
-        const sal_Int32 nGlow = PropertyMapper::getLowaGlowRadius( xModelPage );
-        if( nGlow > 0 && 2 * nGlow < rPageSize.Width && 2 * nGlow < rPageSize.Height )
-        {
-            aPagePos = awt::Point( nGlow, nGlow );
-            aPageSize = awt::Size( rPageSize.Width - 2 * nGlow, rPageSize.Height - 2 * nGlow );
-        }
         rtl::Reference<SvxShapeRect> xPageShape = ShapeFactory::createRectangle(
-            xTarget, aPageSize, aPagePos, aNames, aValues);
-        // LOWA: DrawingML effects of the chart area
+            xTarget, rPageSize, awt::Point(0, 0), aNames, aValues);
+        // LOWA: DrawingML effects of the chart area. Office clips the chart to its frame, so
+        // the (outer) glow of the chart area does not show; leave it out.
         if( xPageShape.is() )
-            PropertyMapper::applyLowaEffects( *xPageShape, xModelPage );
+            PropertyMapper::applyLowaEffects( *xPageShape, xModelPage, LowaEffectParts::NoGlow );
     }
     catch( const uno::Exception & )
     {
