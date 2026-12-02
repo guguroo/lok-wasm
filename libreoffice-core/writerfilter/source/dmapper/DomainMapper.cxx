@@ -92,6 +92,9 @@
 #include <comphelper/diagnose_ex.hxx>
 #include <sal/log.hxx>
 #include <tools/UnitConversion.hxx>
+#include <docmodel/theme/Theme.hxx>
+#include <docmodel/theme/ColorSet.hxx>
+#include <basegfx/color/bcolortools.hxx>
 
 using namespace ::com::sun::star;
 using namespace oox;
@@ -314,14 +317,90 @@ uno::Any lcl_lowaAttribute(const uno::Sequence<beans::PropertyValue>& rSeq, std:
     return {};
 }
 
-/// the srgbClr of an element (gs, solidFill); false for other colors
+/// the document's theme colors while the w14 effects of a run are read (set by the caller)
+const model::ColorSet* g_pLowaColorSet = nullptr;
+
+/// the color element (srgbClr or schemeClr) of an element (gs, solidFill, glow, shadow)
+uno::Sequence<beans::PropertyValue> lcl_lowaColorElement(const uno::Sequence<beans::PropertyValue>& rSeq)
+{
+    const auto aRgb = lcl_lowaChild(rSeq, u"srgbClr");
+    return aRgb.hasElements() ? aRgb : lcl_lowaChild(rSeq, u"schemeClr");
+}
+
+/// the color of an element (gs, solidFill): srgbClr, or schemeClr from the theme, with the
+/// transforms lumMod, lumOff, tint, shade and satMod; false for other colors
 bool lcl_lowaColor(const uno::Sequence<beans::PropertyValue>& rSeq, ::Color& rColor)
 {
     const auto aRgb = lcl_lowaChild(rSeq, u"srgbClr");
+    const auto aScheme = lcl_lowaChild(rSeq, u"schemeClr");
     OUString aVal;
-    if (!aRgb.hasElements() || !(lcl_lowaAttribute(aRgb, u"val") >>= aVal) || aVal.getLength() != 6)
+    uno::Sequence<beans::PropertyValue> aElement;
+    if (aRgb.hasElements())
+    {
+        if (!(lcl_lowaAttribute(aRgb, u"val") >>= aVal) || aVal.getLength() != 6)
+            return false;
+        rColor = ::Color(ColorTransparency, aVal.toUInt32(16));
+        aElement = aRgb;
+    }
+    else if (aScheme.hasElements())
+    {
+        if (!(lcl_lowaAttribute(aScheme, u"val") >>= aVal))
+            return false;
+        // the w14 names, as w:themeColor: bg/tx are lt/dk
+        static const std::pair<std::u16string_view, model::ThemeColorType> aNames[] = {
+            { u"tx1", model::ThemeColorType::Dark1 },     { u"dk1", model::ThemeColorType::Dark1 },
+            { u"bg1", model::ThemeColorType::Light1 },    { u"lt1", model::ThemeColorType::Light1 },
+            { u"tx2", model::ThemeColorType::Dark2 },     { u"dk2", model::ThemeColorType::Dark2 },
+            { u"bg2", model::ThemeColorType::Light2 },    { u"lt2", model::ThemeColorType::Light2 },
+            { u"accent1", model::ThemeColorType::Accent1 }, { u"accent2", model::ThemeColorType::Accent2 },
+            { u"accent3", model::ThemeColorType::Accent3 }, { u"accent4", model::ThemeColorType::Accent4 },
+            { u"accent5", model::ThemeColorType::Accent5 }, { u"accent6", model::ThemeColorType::Accent6 },
+            { u"hlink", model::ThemeColorType::Hyperlink },
+            { u"folHlink", model::ThemeColorType::FollowedHyperlink },
+        };
+        auto it = std::find_if(std::begin(aNames), std::end(aNames),
+                               [&](const auto& rName) { return aVal == rName.first; });
+        if (it == std::end(aNames))
+            return false;
+        // without a theme in the document, Word uses its default Office theme (2023 and later)
+        static const sal_uInt32 aDefault[] = { 0x000000, 0xFFFFFF, 0x0E2841, 0xE8E8E8, 0x156082, 0xE97132,
+                                               0x196B24, 0x0F9ED5, 0xA02B93, 0x4EA72E, 0x467886, 0x96607D };
+        rColor = g_pLowaColorSet ? g_pLowaColorSet->getColor(it->second)
+                                 : ::Color(ColorTransparency, aDefault[sal_Int32(it->second)]);
+        aElement = aScheme;
+    }
+    else
         return false;
-    rColor = ::Color(ColorTransparency, aVal.toUInt32(16));
+    // the transforms, in document order (the grab bag keeps the child elements in order)
+    basegfx::BColor aColor(rColor.getBColor());
+    for (const auto& rChild : aElement)
+    {
+        uno::Sequence<beans::PropertyValue> aTransform;
+        rChild.Value >>= aTransform;
+        sal_Int32 nVal = 0;
+        if (rChild.Name == "attributes" || !(lcl_lowaAttribute(aTransform, u"val") >>= nVal))
+            continue;
+        const double f(nVal / 100000.0);
+        if (rChild.Name == "lumMod" || rChild.Name == "lumOff")
+        {
+            basegfx::BColor aHsl(basegfx::utils::rgb2hsl(aColor));
+            aHsl.setBlue(std::clamp(rChild.Name == "lumMod" ? aHsl.getBlue() * f : aHsl.getBlue() + f, 0.0, 1.0));
+            aColor = basegfx::utils::hsl2rgb(aHsl);
+        }
+        else if (rChild.Name == "satMod")
+        {
+            basegfx::BColor aHsl(basegfx::utils::rgb2hsl(aColor));
+            aHsl.setGreen(std::clamp(aHsl.getGreen() * f, 0.0, 1.0));
+            aColor = basegfx::utils::hsl2rgb(aHsl);
+        }
+        else if (rChild.Name == "tint")
+            aColor = basegfx::BColor(1.0 - (1.0 - aColor.getRed()) * f, 1.0 - (1.0 - aColor.getGreen()) * f,
+                                     1.0 - (1.0 - aColor.getBlue()) * f);
+        else if (rChild.Name == "shade")
+            aColor *= f;
+    }
+    aColor.clamp();
+    rColor = ::Color(aColor);
     return true;
 }
 
@@ -3589,6 +3668,11 @@ void DomainMapper::sprmWithProps( Sprm& rSprm, const PropertyMapPtr& rContext )
                     };
                     const auto aFill = lclEffect(PROP_CHAR_TEXTFILL_TEXT_EFFECT);
                     const auto aOutline = lclEffect(PROP_CHAR_TEXTOUTLINE_TEXT_EFFECT);
+                    // the theme's colors, for w14:schemeClr
+                    g_pLowaColorSet = nullptr;
+                    if (auto const& pThemeHandler = m_pImpl->getThemeHandler();
+                        pThemeHandler && pThemeHandler->getTheme() && pThemeHandler->getTheme()->getTheme())
+                        g_pLowaColorSet = pThemeHandler->getTheme()->getTheme()->getColorSet().get();
                     vcl::lowa::TextPaint aPaint;
                     ::Color aCharColor(COL_BLACK);
                     if (std::optional<PropertyMap::Property> oColor = rContext->getProperty(PROP_CHAR_COLOR))
@@ -3614,7 +3698,7 @@ void DomainMapper::sprmWithProps( Sprm& rSprm, const PropertyMapPtr& rContext )
                     }
                     // the effects (drawn with layered shapes by the PDF export)
                     auto lclAlpha = [&](const uno::Sequence<beans::PropertyValue>& rColorParent) {
-                        const auto aAlpha = lcl_lowaChild(lcl_lowaChild(rColorParent, u"srgbClr"), u"alpha");
+                        const auto aAlpha = lcl_lowaChild(lcl_lowaColorElement(rColorParent), u"alpha");
                         sal_Int32 nVal = 100000;
                         lcl_lowaAttribute(aAlpha, u"val") >>= nVal;
                         return std::clamp(nVal / 100000.0, 0.0, 1.0);

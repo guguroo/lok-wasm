@@ -70,6 +70,12 @@
 #include <basegfx/polygon/b2dlinegeometry.hxx>
 #include <com/sun/star/drawing/LineCap.hpp>
 #include <com/sun/star/drawing/LineDash.hpp>
+#include <svx/xlnstit.hxx>
+#include <svx/xlnedit.hxx>
+#include <svx/xlnstwit.hxx>
+#include <svx/xlnedwit.hxx>
+#include <svx/xlnstcit.hxx>
+#include <svx/xlnedcit.hxx>
 #include <tools/color.hxx>
 
 using namespace com::sun::star;
@@ -1094,6 +1100,41 @@ sal_uInt32 SlideBackgroundFillPrimitive2D::getPrimitive2DID() const
                     aOutline = aDashed;
                 }
             }
+            // arrows (LibreOffice's line start/end shapes): their areas, and the line shortened
+            // by what they take, like drawinglayer does
+            basegfx::B2DPolyPolygon aArrows;
+            {
+                const SfxItemSet& rSet = rObject.GetMergedItemSet();
+                const basegfx::B2DPolyPolygon aStart(rSet.Get(XATTR_LINESTART).GetLineStartValue());
+                const basegfx::B2DPolyPolygon aEnd(rSet.Get(XATTR_LINEEND).GetLineEndValue());
+                if (aStart.count() || aEnd.count())
+                {
+                    const double fStartWidth(rSet.Get(XATTR_LINESTARTWIDTH).GetValue());
+                    const double fEndWidth(rSet.Get(XATTR_LINEENDWIDTH).GetValue());
+                    const bool bStartCenter(rSet.Get(XATTR_LINESTARTCENTER).GetValue());
+                    const bool bEndCenter(rSet.Get(XATTR_LINEENDCENTER).GetValue());
+                    basegfx::B2DPolyPolygon aShortened;
+                    for (const auto& rPoly : aOutline)
+                    {
+                        if (rPoly.isClosed() || rPoly.count() < 2)
+                        {
+                            aShortened.append(rPoly);
+                            continue;
+                        }
+                        const double fLength(basegfx::utils::getLength(rPoly));
+                        double fStartCut(0.0), fEndCut(0.0);
+                        if (aStart.count() && fStartWidth > 0.0)
+                            aArrows.append(basegfx::utils::createAreaGeometryForLineStartEnd(
+                                rPoly, aStart, true, fStartWidth, fLength, bStartCenter ? 0.5 : 0.0, &fStartCut));
+                        if (aEnd.count() && fEndWidth > 0.0)
+                            aArrows.append(basegfx::utils::createAreaGeometryForLineStartEnd(
+                                rPoly, aEnd, false, fEndWidth, fLength, bEndCenter ? 0.5 : 0.0, &fEndCut));
+                        if (fStartCut + fEndCut < fLength)
+                            aShortened.append(basegfx::utils::getSnippetAbsolute(rPoly, fStartCut, fLength - fEndCut, fLength));
+                    }
+                    aOutline = aShortened;
+                }
+            }
             // each stroke is made nonzero-conform and merged, so overlaps do not cancel out
             auto lcl_stroke = [&](double fFullWidth) {
                 basegfx::B2DPolyPolygon aArea;
@@ -1104,12 +1145,42 @@ sal_uInt32 SlideBackgroundFillPrimitive2D::getPrimitive2DID() const
                 return aArea;
             };
             basegfx::B2DPolyPolygon aLineArea(lcl_stroke(fWidth));
-            if (aCompound == "dbl" || aCompound == "thickThin" || aCompound == "thinThick")
+            // the inside of the closed parts of the outline, for the one-sided stripes of thickThin
+            // and thinThick (thick : gap : thin = 3 : 1 : 1 like PowerPoint)
+            bool bAllClosed(aOutline.count() > 0);
+            for (const auto& rPoly : aOutline)
+                bAllClosed = bAllClosed && rPoly.isClosed();
+            const bool bOneSided((aCompound == "thickThin" || aCompound == "thinThick") && bAllClosed);
+            const basegfx::B2DPolyPolygon aInside(
+                bOneSided ? basegfx::utils::createNonzeroConform(aOutline) : basegfx::B2DPolyPolygon());
+            using basegfx::utils::solvePolygonOperationAnd;
+            using basegfx::utils::solvePolygonOperationDiff;
+            using basegfx::utils::solvePolygonOperationOr;
+            if (bOneSided && aCompound == "thickThin")
+            {
+                // thick outside: offsets -0.1w..0.5w; thin inside: -0.5w..-0.3w
+                aLineArea = solvePolygonOperationOr(
+                    solvePolygonOperationOr(solvePolygonOperationDiff(lcl_stroke(fWidth), aInside),
+                                            solvePolygonOperationAnd(lcl_stroke(fWidth * 0.2), aInside)),
+                    solvePolygonOperationAnd(solvePolygonOperationDiff(lcl_stroke(fWidth), lcl_stroke(fWidth * 0.6)), aInside));
+            }
+            else if (bOneSided)
+            {
+                // thin outside: 0.3w..0.5w; thick inside: -0.5w..0.1w
+                aLineArea = solvePolygonOperationOr(
+                    solvePolygonOperationDiff(solvePolygonOperationDiff(lcl_stroke(fWidth), lcl_stroke(fWidth * 0.6)), aInside),
+                    solvePolygonOperationOr(solvePolygonOperationDiff(lcl_stroke(fWidth * 0.2), aInside),
+                                            solvePolygonOperationAnd(lcl_stroke(fWidth), aInside)));
+            }
+            else if (aCompound == "dbl" || aCompound == "thickThin" || aCompound == "thinThick")
                 aLineArea = basegfx::utils::solvePolygonOperationDiff(aLineArea, lcl_stroke(fWidth / 3.0));
             else if (aCompound == "tri")
                 aLineArea = basegfx::utils::solvePolygonOperationOr(
                     basegfx::utils::solvePolygonOperationDiff(aLineArea, lcl_stroke(fWidth * 3.0 / 5.0)),
                     lcl_stroke(fWidth / 5.0));
+            if (aArrows.count())
+                aLineArea = basegfx::utils::solvePolygonOperationOr(
+                    aLineArea, basegfx::utils::createNonzeroConform(aArrows));
             if (!aLineArea.count())
                 return std::move(rContent);
 
@@ -1262,13 +1333,36 @@ sal_uInt32 SlideBackgroundFillPrimitive2D::getPrimitive2DID() const
             double fEndPos(std::clamp(nEndPos / 100000.0, 0.0, 1.0));
             if (fEndPos < fStPos)
                 std::swap(fStPos, fEndPos);
+            // Office draws nothing past endPos. Straight down or up, the reflection is cut there and
+            // the gradient is defined on the cut range (positions / endPos): the PDF export turns a
+            // single gradient mask into a VCL transparence over the content's whole range, so a
+            // gradient on the uncut range would leave a faint tail
+            const bool bCut((nFadeDir == 5400000 || nFadeDir == 16200000) && fEndPos > 0.0
+                            && fEndPos < 1.0);
+            if (bCut)
+            {
+                fStPos /= fEndPos;
+                fEndPos = 1.0;
+            }
             basegfx::BColorStops aStops;
             aStops.emplace_back(0.0, basegfx::BColor(fStT, fStT, fStT));
             if (fStPos > 0.0)
                 aStops.emplace_back(fStPos, basegfx::BColor(fStT, fStT, fStT));
-            aStops.emplace_back(fEndPos, basegfx::BColor(fEndT, fEndT, fEndT));
+            if (fStPos < fEndPos)
+                aStops.emplace_back(fEndPos, basegfx::BColor(fEndT, fEndT, fEndT));
             if (fEndPos < 1.0)
                 aStops.emplace_back(1.0, basegfx::BColor(fEndT, fEndT, fEndT));
+            // a third stop: with two the PDF export takes the VCL gradient transparence, which
+            // loses the mirroring of the cut content (keep the bitmap path, as before the cut)
+            if (aStops.size() == 2)
+            {
+                const double fMid((aStops.front().getStopOffset() + aStops.back().getStopOffset()) / 2.0);
+                const basegfx::BColor& rA(aStops.front().getStopColor());
+                const basegfx::BColor& rB(aStops.back().getStopColor());
+                const basegfx::BColor aMid((rA.getRed() + rB.getRed()) / 2.0, (rA.getGreen() + rB.getGreen()) / 2.0,
+                                           (rA.getBlue() + rB.getBlue()) / 2.0);
+                aStops.insert(aStops.begin() + 1, basegfx::BColorStop(fMid, aMid));
+            }
             const double fAngle(basegfx::deg2rad((5400000 - nFadeDir) / 60000.0));
             const attribute::FillGradientAttribute aGradient(
                 css::awt::GradientStyle_LINEAR, 0.0, 0.5, 0.5, fAngle, aStops);
@@ -1380,13 +1474,36 @@ sal_uInt32 SlideBackgroundFillPrimitive2D::getPrimitive2DID() const
             double fEndPos(std::clamp(nEndPos / 100000.0, 0.0, 1.0));
             if (fEndPos < fStPos)
                 std::swap(fStPos, fEndPos);
+            // Office draws nothing past endPos. Straight down or up, the reflection is cut there and
+            // the gradient is defined on the cut range (positions / endPos): the PDF export turns a
+            // single gradient mask into a VCL transparence over the content's whole range, so a
+            // gradient on the uncut range would leave a faint tail
+            const bool bCut((nFadeDir == 5400000 || nFadeDir == 16200000) && fEndPos > 0.0
+                            && fEndPos < 1.0);
+            if (bCut)
+            {
+                fStPos /= fEndPos;
+                fEndPos = 1.0;
+            }
             basegfx::BColorStops aStops;
             aStops.emplace_back(0.0, basegfx::BColor(fStT, fStT, fStT));
             if (fStPos > 0.0)
                 aStops.emplace_back(fStPos, basegfx::BColor(fStT, fStT, fStT));
-            aStops.emplace_back(fEndPos, basegfx::BColor(fEndT, fEndT, fEndT));
+            if (fStPos < fEndPos)
+                aStops.emplace_back(fEndPos, basegfx::BColor(fEndT, fEndT, fEndT));
             if (fEndPos < 1.0)
                 aStops.emplace_back(1.0, basegfx::BColor(fEndT, fEndT, fEndT));
+            // a third stop: with two the PDF export takes the VCL gradient transparence, which
+            // loses the mirroring of the cut content (keep the bitmap path, as before the cut)
+            if (aStops.size() == 2)
+            {
+                const double fMid((aStops.front().getStopOffset() + aStops.back().getStopOffset()) / 2.0);
+                const basegfx::BColor& rA(aStops.front().getStopColor());
+                const basegfx::BColor& rB(aStops.back().getStopColor());
+                const basegfx::BColor aMid((rA.getRed() + rB.getRed()) / 2.0, (rA.getGreen() + rB.getGreen()) / 2.0,
+                                           (rA.getBlue() + rB.getBlue()) / 2.0);
+                aStops.insert(aStops.begin() + 1, basegfx::BColorStop(fMid, aMid));
+            }
             // fadeDir 5400000 (downwards) is LibreOffice's linear gradient at angle 0 (top to bottom)
             const double fAngle(basegfx::deg2rad((5400000 - nFadeDir) / 60000.0));
             const attribute::FillGradientAttribute aGradient(
@@ -1394,19 +1511,24 @@ sal_uInt32 SlideBackgroundFillPrimitive2D::getPrimitive2DID() const
 
             Primitive2DContainer aMirrored{ Primitive2DReference(
                 new TransformPrimitive2D(aMatrix, Primitive2DContainer(rContent))) };
-            // Office draws nothing past endPos: limit the mask there (fade straight down or up only)
+            // the range up to endPos (see bCut above)
             basegfx::B2DRange aMaskRange(aReflectedRange);
-            if (nFadeDir == 5400000)
+            const double fCutEnd(std::clamp(nEndPos / 100000.0, 0.0, 1.0));
+            if (bCut && nFadeDir == 5400000)
                 aMaskRange = basegfx::B2DRange(
                     aReflectedRange.getMinX(), aReflectedRange.getMinY(), aReflectedRange.getMaxX(),
-                    aReflectedRange.getMinY() + aReflectedRange.getHeight() * fEndPos);
-            else if (nFadeDir == 16200000)
+                    aReflectedRange.getMinY() + aReflectedRange.getHeight() * fCutEnd);
+            else if (bCut)
                 aMaskRange = basegfx::B2DRange(
                     aReflectedRange.getMinX(),
-                    aReflectedRange.getMaxY() - aReflectedRange.getHeight() * fEndPos,
+                    aReflectedRange.getMaxY() - aReflectedRange.getHeight() * fCutEnd,
                     aReflectedRange.getMaxX(), aReflectedRange.getMaxY());
+            if (bCut)
+                aMirrored = Primitive2DContainer{ Primitive2DReference(new MaskPrimitive2D(
+                    basegfx::B2DPolyPolygon(basegfx::utils::createPolygonFromRect(aMaskRange)),
+                    std::move(aMirrored))) };
             Primitive2DContainer aMask{ Primitive2DReference(
-                new FillGradientPrimitive2D(aMaskRange, aReflectedRange, aGradient)) };
+                new FillGradientPrimitive2D(aMaskRange, aMaskRange, aGradient)) };
 
             Primitive2DContainer aRetval;
             aRetval.push_back(Primitive2DReference(

@@ -29,6 +29,8 @@ public:
                  const css::uno::Sequence<css::beans::PropertyValue>& rLangProperties);
     OUString getFontNameForTheme(const Id id) const;
     static OUString getStringForTheme(const Id id);
+    // LOWA: the theme, for the scheme colors of the w14 text effects
+    oox::drawingml::ThemePtr const& getTheme() const { return mpTheme; }
 };
 }
 
