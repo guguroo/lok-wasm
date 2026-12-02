@@ -752,6 +752,10 @@ EnhancedCustomShape2d::EnhancedCustomShape2d(SdrObjCustomShape& rSdrObjCustomSha
     // So, currently remove the ShadowAttribute from the ItemSet to not apply it to any
     // 2D helper shape.
     ClearItem(SDRATTR_SHADOW);
+    // LOWA: the same for glow and soft edge, which SdrCustomShapePrimitive2D draws once for the whole
+    // shape (helper SdrPathObjs with glow would glow again: the glow of a glow, twice as wide)
+    ClearItem(SDRATTR_GLOW_RADIUS);
+    ClearItem(SDRATTR_SOFTEDGE_RADIUS);
 
     Point aP( mrSdrObjCustomShape.GetSnapRect().Center() );
     Size aS( mrSdrObjCustomShape.GetLogicRect().GetSize() );

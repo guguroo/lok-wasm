@@ -1833,7 +1833,8 @@ Reference< XShape > const & Shape::createAndInsert(
                         putPropertyToGrabBag(u"LowaTextGlow"_ustr, uno::Any(comphelper::InitPropertySequence({
                             { "RadiusEmu", uno::Any(rRunProps.moGlowRad.value()) },
                             { "Color", uno::Any(sal_Int32(rRunProps.maGlowColor.getColor(rGraphicHelper))) },
-                            { "Transparency", uno::Any(sal_Int32(rRunProps.maGlowColor.getTransparency())) } })));
+                            { "Transparency", uno::Any(sal_Int32(rRunProps.maGlowColor.getTransparency())) },
+                            { "FontHeight", uno::Any(sal_Int32(rRunProps.moHeight.value_or(0))) } })));
                         bGlowDone = true;
                         break;
                     }
@@ -1877,7 +1878,8 @@ Reference< XShape > const & Shape::createAndInsert(
                             { "DistEmu", uno::Any(rRunProps.moShadowDist.value_or(0)) },
                             { "Dir", uno::Any(rRunProps.moShadowDir.value_or(0)) },
                             { "Color", uno::Any(sal_Int32(rRunProps.maShadowColor.getColor(rGraphicHelper))) },
-                            { "Transparency", uno::Any(sal_Int32(rRunProps.maShadowColor.getTransparency())) } })));
+                            { "Transparency", uno::Any(sal_Int32(rRunProps.maShadowColor.getTransparency())) },
+                            { "FontHeight", uno::Any(sal_Int32(rRunProps.moHeight.value_or(0))) } })));
                         bLowaTextShadow = true;
                         break;
                     }

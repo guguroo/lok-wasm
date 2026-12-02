@@ -813,6 +813,9 @@ sal_uInt32 SlideBackgroundFillPrimitive2D::getPrimitive2DID() const
         {
             if(rContent.empty())
                 return std::move(rContent);
+            // LOWA: the blur radius as Office draws it (the stack blur of the whole blurRad spreads
+            // the shadow about twice as far as PowerPoint)
+            const double fLowaBlur(rShadow.getBlur() * 0.55);
 
             basegfx::B2DHomMatrix aShadowOffset;
 
@@ -848,7 +851,7 @@ sal_uInt32 SlideBackgroundFillPrimitive2D::getPrimitive2DID() const
                     new ShadowPrimitive2D(
                         aShadowOffset,
                         rShadow.getColor(),
-                        rShadow.getBlur(),
+                        fLowaBlur,
                         Primitive2DContainer(pContentForShadow ? *pContentForShadow : rContent)));
 
                 if (0.0 != rShadow.getTransparence())
@@ -870,7 +873,7 @@ sal_uInt32 SlideBackgroundFillPrimitive2D::getPrimitive2DID() const
             for (const auto& xChild : rContentForShadow)
             {
                 aRetval.push_back(Primitive2DReference(
-                    new ShadowPrimitive2D(aShadowOffset, rShadow.getColor(), rShadow.getBlur(),
+                    new ShadowPrimitive2D(aShadowOffset, rShadow.getColor(), fLowaBlur,
                                             Primitive2DContainer({ xChild }))));
                 if (rShadow.getTransparence() != 0.0)
                 {
@@ -892,8 +895,9 @@ sal_uInt32 SlideBackgroundFillPrimitive2D::getPrimitive2DID() const
             if(rContent.empty())
                 return std::move(rContent);
             Primitive2DContainer aRetval(2);
+            // LOWA: 0.8 of the radius: PowerPoint's shape glow is at half strength at 0.4 of the radius
             aRetval[0] = Primitive2DReference(
-                new GlowPrimitive2D(rGlow.getColor(), rGlow.getRadius(), Primitive2DContainer(rContent)));
+                new GlowPrimitive2D(rGlow.getColor(), rGlow.getRadius() * 0.8, Primitive2DContainer(rContent)));
             aRetval[1] = Primitive2DReference(new GroupPrimitive2D(Primitive2DContainer(rContent)));
             return aRetval;
         }

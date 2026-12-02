@@ -18,6 +18,9 @@
  */
 
 #include <sdr/contact/viewcontactofsdrobjcustomshape.hxx>
+#include <cmath>
+#include <editeng/eeitem.hxx>
+#include <editeng/fhgtitem.hxx>
 #include <svx/svdoashp.hxx>
 #include <svx/sdooitm.hxx>
 #include <sdr/primitive2d/sdrattributecreator.hxx>
@@ -275,6 +278,19 @@ namespace sdr::contact
                         bWordWrap,
                         b3DShape,
                         aObjectMatrix));
+                // LOWA: PowerPoint spreads the glow and the shadow blur of text less on smaller
+                // text; GlowPrimitive2D and ShadowPrimitive2D match it at about 120pt
+                // (nFontHeight: 1/100 pt, 0 = the shape's text size; EXP-fx15)
+                auto lclTextFxScale = [this](sal_Int32 nFontHeight, double fExp) {
+                    double fPt(nFontHeight / 100.0);
+                    if (fPt <= 0.0)
+                    {
+                        const sal_uInt32 nHeight(GetCustomShapeObj().GetMergedItem(EE_CHAR_FONTHEIGHT).GetHeight());
+                        fPt = GetCustomShapeObj().getSdrModelFromSdrObject().GetScaleUnit() == MapUnit::MapTwip
+                                  ? nHeight / 20.0 : nHeight * 72.0 / 2540.0;
+                    }
+                    return fPt > 0.0 ? std::min(1.0, std::pow(fPt / 120.0, fExp)) : 1.0;
+                };
                 // LOWA: text glow from the grab bag (LowaTextGlow): the text alone, glowing,
                 // drawn before the shape so the glow shows around the letters
                 drawinglayer::primitive2d::Primitive2DContainer aWithTextGlow{ xReference };
@@ -288,16 +304,17 @@ namespace sdr::contact
                         for (const auto& rProp : aProps)
                             if (rProp.Name == "LowaTextGlow")
                                 rProp.Value >>= aGlow;
-                    sal_Int32 nRadiusEmu(0), nColor(0), nTransparency(0);
+                    sal_Int32 nRadiusEmu(0), nColor(0), nTransparency(0), nGlowFontHeight(0);
                     for (const auto& rProp : aGlow)
                     {
-                        if (rProp.Name == "RadiusEmu") rProp.Value >>= nRadiusEmu;
+                        if (rProp.Name == "FontHeight") rProp.Value >>= nGlowFontHeight;
+                        else if (rProp.Name == "RadiusEmu") rProp.Value >>= nRadiusEmu;
                         else if (rProp.Name == "Color") rProp.Value >>= nColor;
                         else if (rProp.Name == "Transparency") rProp.Value >>= nTransparency;
                     }
                     if (nRadiusEmu > 0)
                     {
-                        const double fRadius(nRadiusEmu
+                        const double fRadius(nRadiusEmu * 1.15 * lclTextFxScale(nGlowFontHeight, 0.65)
                             / (GetCustomShapeObj().getSdrModelFromSdrObject().GetScaleUnit() == MapUnit::MapTwip
                                    ? 635.0 : 360.0));
                         ::Color aGlowColor(ColorTransparency, nColor);
@@ -329,10 +346,11 @@ namespace sdr::contact
                                 rProp.Value >>= aShadow;
                     if (aShadow.hasElements())
                     {
-                        sal_Int32 nBlurEmu(0), nDistEmu(0), nDir(0), nColor(0), nTransparency(0);
+                        sal_Int32 nBlurEmu(0), nDistEmu(0), nDir(0), nColor(0), nTransparency(0), nShadowFontHeight(0);
                         for (const auto& rProp : aShadow)
                         {
-                            if (rProp.Name == "BlurEmu") rProp.Value >>= nBlurEmu;
+                            if (rProp.Name == "FontHeight") rProp.Value >>= nShadowFontHeight;
+                            else if (rProp.Name == "BlurEmu") rProp.Value >>= nBlurEmu;
                             else if (rProp.Name == "DistEmu") rProp.Value >>= nDistEmu;
                             else if (rProp.Name == "Dir") rProp.Value >>= nDir;
                             else if (rProp.Name == "Color") rProp.Value >>= nColor;
@@ -354,7 +372,9 @@ namespace sdr::contact
                                         nDistEmu * fEmuToModel * cos(fDirRad),
                                         nDistEmu * fEmuToModel * sin(fDirRad)),
                                     ::Color(ColorTransparency, nColor).getBColor(),
-                                    nBlurEmu * fEmuToModel, std::move(aText))) };
+                                    // 0.75: the blur as PowerPoint draws it (EXP-fx15)
+                                    nBlurEmu * fEmuToModel * 0.85 * lclTextFxScale(nShadowFontHeight, 0.5),
+                                    std::move(aText))) };
                         if (nTransparency > 0)
                             aTextShadow = drawinglayer::primitive2d::Primitive2DContainer{
                                 drawinglayer::primitive2d::Primitive2DReference(
