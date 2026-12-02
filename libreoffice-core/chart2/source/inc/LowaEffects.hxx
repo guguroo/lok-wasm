@@ -15,7 +15,7 @@
 // (oox/source/drawingml/chart/objectformatter.cxx) puts what Office draws into one property,
 // "LowaEffects": a sequence of drawing shape properties (Shadow, ShadowXDistance, ...,
 // GlowEffectRadius, SoftEdgeRadius, LineStart, LineEnd, ..., and an InteropGrabBag holding
-// "LowaLineFx" for gradient / compound lines). The chart view sets them on the shapes it creates
+// "LowaChartLineFx" for gradient / compound lines). The chart view sets them on the shapes it creates
 // for data series, data points, the wall and the page background (applyLowaEffects in
 // PropertyMapper); svx draws them.
 // Only data points / series (DataPointProperties), Wall and PageBackground have the property.

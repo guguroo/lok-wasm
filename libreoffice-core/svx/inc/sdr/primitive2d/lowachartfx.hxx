@@ -13,7 +13,7 @@
 // The OOXML chart import (oox/source/drawingml/chart/objectformatter.cxx) and the chart view
 // (chart2 PropertyMapper::applyLowaEffects) set shadow, glow, soft edge and line ends on the
 // shapes of a chart, and keep gradient / compound (double, triple) lines in the grab bag
-// ("LowaLineFx", with the core line hidden). Chart shapes are path objects (series, bars, pie
+// ("LowaChartLineFx", with the core line hidden). Chart shapes are path objects (series, bars, pie
 // segments) and rectangles (chart area, plot area), whose primitives draw neither these lines nor
 // glow and soft edge; their view contacts use the functions here.
 
@@ -28,7 +28,7 @@ namespace drawinglayer::attribute { class SdrLineFillEffectsTextAttribute; }
 
 namespace drawinglayer::primitive2d
 {
-/// The gradient / compound line kept in the grab bag ("LowaLineFx")
+/// The gradient / compound line kept in the grab bag ("LowaChartLineFx")
 struct LowaLineFx
 {
     sal_Int32 mnWidthEmu = 0;
@@ -39,7 +39,7 @@ struct LowaLineFx
     css::uno::Sequence<sal_Int32> maColors, maTransparencies;
 };
 
-/// Reads "LowaLineFx" from the object's grab bag; false if there is none
+/// Reads "LowaChartLineFx" from the object's grab bag; false if there is none
 bool lowaGetLineFx(const SdrObject& rObject, LowaLineFx& rFx);
 
 /// True if glow or soft edge are set (the core primitives of paths and rectangles draw neither)

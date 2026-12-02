@@ -84,7 +84,7 @@ bool lowaGetLineFx(const SdrObject& rObject, LowaLineFx& rFx)
         return false;
     css::uno::Sequence<css::beans::PropertyValue> aFx;
     for (const auto& rProp : aProps)
-        if (rProp.Name == "LowaLineFx")
+        if (rProp.Name == "LowaChartLineFx")
             rProp.Value >>= aFx;
     for (const auto& rProp : aFx)
     {

@@ -1292,10 +1292,9 @@ void formatPage(
 
         rtl::Reference<SvxShapeRect> xPageShape = ShapeFactory::createRectangle(
             xTarget, rPageSize, awt::Point(0, 0), aNames, aValues);
-        // LOWA: DrawingML effects of the chart area. Office clips the chart to its frame, so
-        // the (outer) glow of the chart area does not show; leave it out.
+        // LOWA: DrawingML effects of the chart area
         if( xPageShape.is() )
-            PropertyMapper::applyLowaEffects( *xPageShape, xModelPage, LowaEffectParts::NoGlow );
+            PropertyMapper::applyLowaEffects( *xPageShape, xModelPage );
     }
     catch( const uno::Exception & )
     {

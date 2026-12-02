@@ -45,9 +45,8 @@ typedef css::uno::Sequence< css::uno::Any > tAnySequence;
 /** LOWA: which of the "LowaEffects" to set on a shape.
     Behind: only shadow and glow (for a copy drawn below the other shapes, so that a pie
     segment's shadow and glow do not fall on its neighbours, as in Office).
-    Front: all but shadow and glow. NoGlow: all but glow (Office clips the chart area's glow
-    to the chart frame, where nothing of it but anti-aliasing is left). */
-enum class LowaEffectParts { All, Behind, Front, NoGlow };
+    Front: all but shadow and glow. */
+enum class LowaEffectParts { All, Behind, Front };
 
 class PropertyMapper
 {

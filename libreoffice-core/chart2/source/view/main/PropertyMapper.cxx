@@ -143,8 +143,7 @@ void PropertyMapper::applyLowaEffects(
     {
         const bool bBehind = lcl_isShadowEffect( rEffect.Name ) || lcl_isGlowEffect( rEffect.Name );
         if( ( eParts == LowaEffectParts::Behind && !bBehind )
-            || ( eParts == LowaEffectParts::Front && bBehind )
-            || ( eParts == LowaEffectParts::NoGlow && lcl_isGlowEffect( rEffect.Name ) ) )
+            || ( eParts == LowaEffectParts::Front && bBehind ) )
             continue;
         try
         {

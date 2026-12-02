@@ -898,8 +898,10 @@ void lclAddLowaArrows( std::vector< css::beans::PropertyValue >& rEffects, const
 }
 
 /** LOWA: gradient and compound (double, triple) lines. LibreOffice can draw neither; like oox
-    does for custom shapes (shape.cxx), keep what svx needs in the grab bag ("LowaLineFx") and hide
-    the core line. svx draws it for chart path objects (viewcontactofsdrpathobj.cxx), with the arrows. */
+    does for custom shapes (shape.cxx), keep what svx needs in the grab bag and hide the core line.
+    svx draws it for chart path and rectangle objects (lowachartfx.cxx), with the arrows. The grab bag
+    name is "LowaChartLineFx", not the custom shapes' "LowaLineFx", so that the drawing of lines and
+    connectors (createEmbeddedLineFxPrimitive) leaves chart shapes alone. */
 void lclAddLowaLineFx( std::vector< css::beans::PropertyValue >& rEffects, const LineProperties& rLineProps,
         const GraphicHelper& rGraphicHelper, ::Color nPhClr )
 {
@@ -972,7 +974,7 @@ void lclAddLowaLineFx( std::vector< css::beans::PropertyValue >& rEffects, const
     };
     rEffects.push_back( comphelper::makePropertyValue( u"LineStyle"_ustr, css::drawing::LineStyle_NONE ) );
     rEffects.push_back( comphelper::makePropertyValue( u"InteropGrabBag"_ustr,
-        css::uno::Sequence< css::beans::PropertyValue >{ comphelper::makePropertyValue( u"LowaLineFx"_ustr, aLineFx ) } ) );
+        css::uno::Sequence< css::beans::PropertyValue >{ comphelper::makePropertyValue( u"LowaChartLineFx"_ustr, aLineFx ) } ) );
 }
 
 /** LOWA: outer shadow, glow and soft edge of a:effectLst as drawing shape properties. */

@@ -171,6 +171,11 @@ namespace sdr::contact
                     std::move(aUnitDefinitionPolyPolygon))) };
                 if (bLowaLineFx)
                     aContent.append(lowaCreateLineFx(GetPathObj(), GetPathObj().GetPathPoly(), aLowaLineFx, rItemSet));
+                else
+                    // a line or connector of a drawing with glow / soft edge: its own gradient or
+                    // compound line ("LowaLineFx") as below
+                    aContent = createEmbeddedLineFxPrimitive(std::move(aContent),
+                        GetPathObj(), vcl::unotools::b2DRectangleFromRectangle(GetPathObj().GetSnapRect()));
                 aContent = lowaEmbedEffects(std::move(aContent), aLowaEffects);
                 for (auto& rPrimitive : aContent)
                     rVisitor.visit(rPrimitive);
