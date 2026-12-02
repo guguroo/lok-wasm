@@ -2321,7 +2321,11 @@ void PDFWriterImpl::drawLowaTextEffects(SalLayout& rLayout, const vcl::lowa::Tex
         basegfx::B2DPolyPolygon aShadow(aText);
         aShadow.transform(basegfx::utils::createTranslateB2DHomMatrix(
             rFx.mfShadowDist * fPt * std::cos(fRad), rFx.mfShadowDist * fPt * std::sin(fRad)));
-        const double fScale(std::min(1.0, std::pow(fSizePt / 120.0, 0.55)));
+        // Word's spread by the text size, measured at 36, 72 and 120pt (0.44, 0.82, 1), joined by lines
+        const double fScale(fSizePt >= 120.0  ? 1.0
+                            : fSizePt >= 72.0 ? 0.82 + (fSizePt - 72.0) * 0.18 / 48.0
+                            : fSizePt >= 36.0 ? 0.44 + (fSizePt - 36.0) * 0.38 / 36.0
+                                              : 0.44 * fSizePt / 36.0);
         lclSoft(aShadow, rFx.maShadowColor, rFx.mfShadowAlpha, 0.0, 0.42 * rFx.mfShadowBlur * fScale * fPt);
     }
     if (rFx.mfGlowRadius > 0.0)
@@ -6920,10 +6924,8 @@ void PDFWriterImpl::drawShadow( SalLayout& rLayout, const OUString& rText, bool 
     Color aSaveOverlineColor = m_aCurrentPDFState.m_aOverlineColor;
 
     Font& rFont = m_aCurrentPDFState.m_aFont;
-    if( rFont.GetColor() == COL_BLACK || rFont.GetColor().GetLuminance() < 8 )
-        rFont.SetColor( COL_LIGHTGRAY );
-    else
-        rFont.SetColor( COL_BLACK );
+    // LOWA: Word draws the shadow of shadowed text (w:shadow) light gray, whatever the text color
+    rFont.SetColor( COL_LIGHTGRAY );
     rFont.SetShadow( false );
     rFont.SetOutline( false );
     setFont( rFont );
