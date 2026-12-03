@@ -161,13 +161,14 @@ Primitive2DContainer lowaCreateLineFx(const SdrObject& rObject, const basegfx::B
     }
 
     // each stroke is made nonzero-conform and merged, so overlaps do not cancel out
+    // (all at once, pairwise: merging one by one into the growing area takes quadratic time)
     auto lcl_stroke = [&](double fFullWidth) {
-        basegfx::B2DPolyPolygon aArea;
+        basegfx::B2DPolyPolygonVector aAreas;
+        aAreas.reserve(aShafts.count());
         for (const auto& rPoly : aShafts)
-            aArea = basegfx::utils::solvePolygonOperationOr(
-                aArea, basegfx::utils::createNonzeroConform(
-                           basegfx::utils::createAreaGeometry(rPoly, fFullWidth / 2.0, eJoin, eCap)));
-        return aArea;
+            aAreas.push_back(basegfx::utils::createNonzeroConform(
+                basegfx::utils::createAreaGeometry(rPoly, fFullWidth / 2.0, eJoin, eCap)));
+        return basegfx::utils::mergeToSinglePolyPolygon(aAreas);
     };
     basegfx::B2DPolyPolygon aLineArea(lcl_stroke(fWidth));
     // compound lines leave stripes out (thickThin and thinThick drawn like dbl)

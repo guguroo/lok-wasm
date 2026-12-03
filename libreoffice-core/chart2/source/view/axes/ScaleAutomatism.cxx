@@ -925,16 +925,30 @@ void ScaleAutomatism::calculateExplicitIncrementAndScaleForLinear(
         // more interval when a value was within 1/21 of the rounded border.
         if( m_bExpandIfValuesCloseToBorder && m_bExpandBorderToIncrementRhythm )
         {
+            // values near the limits of double overflow the range: then the 5% are taken of each
+            // value, and if that still is not finite, no space is added
             double fPaddedMinimum = fTempMinimum;
             if( bAutoMinimum && fTempMinimum < 0.0 )
+            {
                 fPaddedMinimum = fTempMinimum - (fTempMaximum - fTempMinimum) * 0.05;
+                if( !std::isfinite( fPaddedMinimum ) )
+                    fPaddedMinimum = fTempMinimum - (fTempMaximum * 0.05 - fTempMinimum * 0.05);
+                if( !std::isfinite( fPaddedMinimum ) )
+                    fPaddedMinimum = fTempMinimum;
+            }
             if( bAutoMinimum )
                 fAxisMinimum = EquidistantTickFactory::getMinimumAtIncrement( fPaddedMinimum, rExplicitIncrement );
             if( bAutoMaximum )
             {
                 double fPaddedMaximum = fTempMaximum;
                 if( fTempMaximum > 0.0 )
+                {
                     fPaddedMaximum = fTempMaximum + (fTempMaximum - fPaddedMinimum) * 0.05;
+                    if( !std::isfinite( fPaddedMaximum ) )
+                        fPaddedMaximum = fTempMaximum + (fTempMaximum * 0.05 - fPaddedMinimum * 0.05);
+                    if( !std::isfinite( fPaddedMaximum ) )
+                        fPaddedMaximum = fTempMaximum;
+                }
                 fAxisMaximum = EquidistantTickFactory::getMaximumAtIncrement( fPaddedMaximum, rExplicitIncrement );
             }
         }

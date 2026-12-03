@@ -3691,6 +3691,8 @@ void DomainMapper::sprmWithProps( Sprm& rSprm, const PropertyMapPtr& rContext )
                         {
                             sal_Int32 nWidth = 9525;
                             lcl_lowaAttribute(aOutline, u"w") >>= nWidth;
+                            // not negative (a negative line width is not allowed in PDF), at most 1584 pt
+                            nWidth = std::clamp<sal_Int32>(nWidth, 0, 20116800);
                             aPaint.mbOutline = true;
                             aPaint.mfOutlineWidth = nWidth / 12700.0;
                             aPaint.maOutline = aLine;
@@ -3708,18 +3710,23 @@ void DomainMapper::sprmWithProps( Sprm& rSprm, const PropertyMapPtr& rContext )
                         lcl_lowaAttribute(rSeq, aName) >>= n;
                         return n;
                     };
+                    // a length of an effect (EMU) in points, kept to what Word allows (0 to 1584 pt),
+                    // so that odd values in a file do not blow up the layers the PDF export draws
+                    auto lclLength = [&](const uno::Sequence<beans::PropertyValue>& rSeq, std::u16string_view aName) {
+                        return std::clamp<sal_Int32>(lclInt(rSeq, aName, 0), 0, 20116800) / 12700.0;
+                    };
                     const auto aGlow = lclEffect(PROP_CHAR_GLOW_TEXT_EFFECT);
                     if (aGlow.hasElements() && lcl_lowaColor(aGlow, aPaint.maEffects.maGlowColor))
                     {
-                        aPaint.maEffects.mfGlowRadius = lclInt(aGlow, u"rad", 0) / 12700.0;
+                        aPaint.maEffects.mfGlowRadius = lclLength(aGlow, u"rad");
                         aPaint.maEffects.mfGlowAlpha = lclAlpha(aGlow);
                     }
                     const auto aShadowFx = lclEffect(PROP_CHAR_SHADOW_TEXT_EFFECT);
                     if (aShadowFx.hasElements() && lcl_lowaColor(aShadowFx, aPaint.maEffects.maShadowColor))
                     {
                         aPaint.maEffects.mbShadow = true;
-                        aPaint.maEffects.mfShadowBlur = lclInt(aShadowFx, u"blurRad", 0) / 12700.0;
-                        aPaint.maEffects.mfShadowDist = lclInt(aShadowFx, u"dist", 0) / 12700.0;
+                        aPaint.maEffects.mfShadowBlur = lclLength(aShadowFx, u"blurRad");
+                        aPaint.maEffects.mfShadowDist = lclLength(aShadowFx, u"dist");
                         aPaint.maEffects.mfShadowDir = lclInt(aShadowFx, u"dir", 0) / 60000.0;
                         aPaint.maEffects.mfShadowAlpha = lclAlpha(aShadowFx);
                         // drawn by the PDF export, so no character shadow too
@@ -3732,7 +3739,7 @@ void DomainMapper::sprmWithProps( Sprm& rSprm, const PropertyMapPtr& rContext )
                         aPaint.maEffects.mfReflStartAlpha = lclInt(aRefl, u"stA", 100000) / 100000.0;
                         aPaint.maEffects.mfReflEndAlpha = lclInt(aRefl, u"endA", 0) / 100000.0;
                         aPaint.maEffects.mfReflEndPos = lclInt(aRefl, u"endPos", 100000) / 100000.0;
-                        aPaint.maEffects.mfReflDist = lclInt(aRefl, u"dist", 0) / 12700.0;
+                        aPaint.maEffects.mfReflDist = lclLength(aRefl, u"dist");
                     }
                     const bool bEffects = aPaint.maEffects.mfGlowRadius > 0.0 || aPaint.maEffects.mbShadow
                                           || aPaint.maEffects.mbReflection;

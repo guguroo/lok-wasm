@@ -1636,14 +1636,20 @@ sal_Int32 VCartesianAxis::estimateMaximumAutoMainIncrementCount()
         catch( const uno::Exception& )
         {
         }
+        // a size of 0 or less (or none at all) in the file would divide by zero: 1pt at least
+        if( !( fCharHeight >= 1.0f ) )
+            fCharHeight = 1.0f;
+        if( !( fBaseHeight >= 1.0 ) )
+            fBaseHeight = 1.0;
         // axis length is in 1/100 mm
         const double fAvailablePt = nTotalAvailable * 72.0 / 2540.0;
+        // the count is kept in range as a double before it becomes an integer
         if( bHorizontal )
-            nRet = std::clamp<sal_Int32>( static_cast<sal_Int32>( fAvailablePt / ( 3.56 * fCharHeight ) ), 6, 15 );
+            nRet = static_cast<sal_Int32>( std::clamp( fAvailablePt / ( 3.56 * fCharHeight ), 6.0, 15.0 ) );
         else
         {
             const double fIntervalPt = std::max( { 17.3, 1.2 * fCharHeight, 1.25 * fBaseHeight } );
-            nRet = std::min<sal_Int32>( static_cast<sal_Int32>( fAvailablePt / fIntervalPt ), 15 );
+            nRet = static_cast<sal_Int32>( std::clamp( fAvailablePt / fIntervalPt, 0.0, 15.0 ) );
         }
     }
 

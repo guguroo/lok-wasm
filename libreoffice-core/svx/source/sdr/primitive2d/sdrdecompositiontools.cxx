@@ -66,6 +66,7 @@
 #include <svx/svdobj.hxx>
 #include <svx/svdmodel.hxx>
 #include <basegfx/polygon/b2dpolypolygoncutter.hxx>
+#include <cmath>
 #include <basegfx/matrix/b2dhommatrixtools.hxx>
 #include <basegfx/polygon/b2dlinegeometry.hxx>
 #include <com/sun/star/drawing/LineCap.hpp>
@@ -969,6 +970,9 @@ sal_uInt32 SlideBackgroundFillPrimitive2D::getPrimitive2DID() const
                 else if (rAttr.Name == "dist") rAttr.Value >>= nDist;
                 else if (rAttr.Name == "dir") rAttr.Value >>= nDir;
             }
+            // kept to what Office allows (0 to 1584 pt), so odd values do not blow up the drawing
+            nBlur = std::clamp<sal_Int32>(nBlur, 0, 20116800);
+            nDist = std::clamp<sal_Int32>(nDist, 0, 20116800);
             const basegfx::B2DPolyPolygon aOutline(rObject.TakeXorPoly());
             const basegfx::B2DRange aOutlineRange(aOutline.getB2DRange());
             if (!aOutline.count() || aOutlineRange.isEmpty())
@@ -1098,6 +1102,23 @@ sal_uInt32 SlideBackgroundFillPrimitive2D::getPrimitive2DID() const
                 }
                 if (!aArray.empty())
                 {
+                    // very short dashes on a long outline give tens of thousands of pieces, each
+                    // merged into the line below: keep their number down by stretching the pattern
+                    constexpr double fMaxPieces = 4000.0;
+                    double fPattern(0.0), fLength(0.0);
+                    for (double f : aArray)
+                        fPattern += f;
+                    for (const auto& rPoly : aOutline)
+                        fLength += basegfx::utils::getLength(rPoly);
+                    const double fPieces(fPattern > 0.0 ? fLength / fPattern * (aArray.size() / 2) : 0.0);
+                    if (!(fPattern > 0.0) || !std::isfinite(fPieces))
+                        aArray.clear();
+                    else if (fPieces > fMaxPieces)
+                        for (double& f : aArray)
+                            f *= fPieces / fMaxPieces;
+                }
+                if (!aArray.empty())
+                {
                     basegfx::B2DPolyPolygon aDashed;
                     for (const auto& rPoly : aOutline)
                         basegfx::utils::applyLineDashing(rPoly, aArray, &aDashed);
@@ -1139,14 +1160,16 @@ sal_uInt32 SlideBackgroundFillPrimitive2D::getPrimitive2DID() const
                     aOutline = aShortened;
                 }
             }
-            // each stroke is made nonzero-conform and merged, so overlaps do not cancel out
+            // each stroke is made nonzero-conform and merged, so overlaps do not cancel out.
+            // Merged all at once (pairwise, like a tree), not one by one into the growing area,
+            // which took quadratic time with many dashes
             auto lcl_stroke = [&](double fFullWidth) {
-                basegfx::B2DPolyPolygon aArea;
+                basegfx::B2DPolyPolygonVector aAreas;
+                aAreas.reserve(aOutline.count());
                 for (const auto& rPoly : aOutline)
-                    aArea = basegfx::utils::solvePolygonOperationOr(
-                        aArea, basegfx::utils::createNonzeroConform(
-                                   basegfx::utils::createAreaGeometry(rPoly, fFullWidth / 2.0, eJoin, eCap)));
-                return aArea;
+                    aAreas.push_back(basegfx::utils::createNonzeroConform(
+                        basegfx::utils::createAreaGeometry(rPoly, fFullWidth / 2.0, eJoin, eCap)));
+                return basegfx::utils::mergeToSinglePolyPolygon(aAreas);
             };
             basegfx::B2DPolyPolygon aLineArea(lcl_stroke(fWidth));
             // the inside of the closed parts of the outline, for the one-sided stripes of thickThin
@@ -1259,6 +1282,14 @@ sal_uInt32 SlideBackgroundFillPrimitive2D::getPrimitive2DID() const
                 else if (rAttr.Name == "ky") rAttr.Value >>= nKy;
                 else if (rAttr.Name == "algn") rAttr.Value >>= aAlgn;
             }
+            // kept to what Office allows: lengths 0 to 1584 pt, the skew inside +-89 degrees
+            // (tan grows without bound at 90), the scale within +-1000 %
+            nBlur = std::clamp<sal_Int32>(nBlur, 0, 20116800);
+            nDist = std::clamp<sal_Int32>(nDist, 0, 20116800);
+            nKx = std::clamp<sal_Int32>(nKx, -5340000, 5340000);
+            nKy = std::clamp<sal_Int32>(nKy, -5340000, 5340000);
+            nSx = std::clamp<sal_Int32>(nSx, -1000000, 1000000);
+            nSy = std::clamp<sal_Int32>(nSy, -1000000, 1000000);
             const double fEmuToModel(
                 rObject.getSdrModelFromSdrObject().GetScaleUnit() == MapUnit::MapTwip
                     ? 1.0 / 635.0 : 1.0 / 360.0);
@@ -1317,6 +1348,10 @@ sal_uInt32 SlideBackgroundFillPrimitive2D::getPrimitive2DID() const
                 else if (rAttr.Name == "sy") rAttr.Value >>= nSy;
                 else if (rAttr.Name == "algn") rAttr.Value >>= aAlgn;
             }
+            // kept to what Office allows: the distance 0 to 1584 pt, the scale within +-1000 %
+            nDist = std::clamp<sal_Int32>(nDist, 0, 20116800);
+            nSx = std::clamp<sal_Int32>(nSx, -1000000, 1000000);
+            nSy = std::clamp<sal_Int32>(nSy, -1000000, 1000000);
             double fAnchorX(rRange.getCenterX()), fAnchorY(rRange.getCenterY());
             if (aAlgn.indexOf('l') >= 0) fAnchorX = rRange.getMinX();
             if (aAlgn.indexOf('r') >= 0) fAnchorX = rRange.getMaxX();
@@ -1449,6 +1484,10 @@ sal_uInt32 SlideBackgroundFillPrimitive2D::getPrimitive2DID() const
                 else if (rAttr.Name == "sy") rAttr.Value >>= nSy;
                 else if (rAttr.Name == "algn") rAttr.Value >>= aAlgn;
             }
+            // kept to what Office allows: the distance 0 to 1584 pt, the scale within +-1000 %
+            nDist = std::clamp<sal_Int32>(nDist, 0, 20116800);
+            nSx = std::clamp<sal_Int32>(nSx, -1000000, 1000000);
+            nSy = std::clamp<sal_Int32>(nSy, -1000000, 1000000);
 
             // EMU -> model units (Writer works in twips, the other applications in 1/100 mm)
             const double fEmuToModel(

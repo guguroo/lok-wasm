@@ -34,6 +34,18 @@
 
 #include <sal/log.hxx>
 
+#include <algorithm>
+
+namespace
+{
+/// LOWA: a length of an effect (blur, distance, radius) in EMU, kept to what Office allows
+/// (0 to 1584 pt), so that odd values in a file do not blow up the drawing of the effect
+sal_Int32 lcl_lowaEffectLength(const oox::AttributeList& rAttribs, sal_Int32 nToken)
+{
+    return std::clamp<sal_Int32>(rAttribs.getInteger(nToken, 0), 0, 20116800);
+}
+}
+
 using namespace ::oox::core;
 using namespace ::com::sun::star::uno;
 using namespace ::com::sun::star::xml::sax;
@@ -139,8 +151,8 @@ ContextHandlerRef TextCharacterPropertiesContext::onCreateContext( sal_Int32 aEl
                 return nullptr;
             mrTextCharacterProperties.moShadow = true;
             // LOWA: the details, for drawing the shadow of a shape's text
-            mrTextCharacterProperties.moShadowBlur = rAttribs.getInteger( XML_blurRad, 0 );
-            mrTextCharacterProperties.moShadowDist = rAttribs.getInteger( XML_dist, 0 );
+            mrTextCharacterProperties.moShadowBlur = lcl_lowaEffectLength( rAttribs, XML_blurRad );
+            mrTextCharacterProperties.moShadowDist = lcl_lowaEffectLength( rAttribs, XML_dist );
             mrTextCharacterProperties.moShadowDir = rAttribs.getInteger( XML_dir, 0 );
             return new ColorContext(*this, mrTextCharacterProperties.maShadowColor);
         case A_TOKEN( prstShdw ):
@@ -151,8 +163,8 @@ ContextHandlerRef TextCharacterPropertiesContext::onCreateContext( sal_Int32 aEl
         case A_TOKEN( innerShdw ):
             if (getCurrentElement() != A_TOKEN( effectLst ))
                 return nullptr;
-            mrTextCharacterProperties.moInnerShadowBlur = rAttribs.getInteger( XML_blurRad, 0 );
-            mrTextCharacterProperties.moInnerShadowDist = rAttribs.getInteger( XML_dist, 0 );
+            mrTextCharacterProperties.moInnerShadowBlur = lcl_lowaEffectLength( rAttribs, XML_blurRad );
+            mrTextCharacterProperties.moInnerShadowDist = lcl_lowaEffectLength( rAttribs, XML_dist );
             mrTextCharacterProperties.moInnerShadowDir = rAttribs.getInteger( XML_dir, 0 );
             return new ColorContext(*this, mrTextCharacterProperties.maInnerShadowColor);
         // LOWA: 文字の反射（属性だけ。色は使わない）
@@ -168,7 +180,9 @@ ContextHandlerRef TextCharacterPropertiesContext::onCreateContext( sal_Int32 aEl
                 {
                     if (rAttribs.hasAttribute(nToken))
                         aAttribs.push_back(comphelper::makePropertyValue(
-                            OUString::createFromAscii(pName), rAttribs.getInteger(nToken, 0)));
+                            OUString::createFromAscii(pName),
+                            nToken == XML_blurRad || nToken == XML_dist ? lcl_lowaEffectLength(rAttribs, nToken)
+                                                                        : rAttribs.getInteger(nToken, 0)));
                 }
                 if (rAttribs.hasAttribute(XML_algn))
                     aAttribs.push_back(comphelper::makePropertyValue(
@@ -179,13 +193,13 @@ ContextHandlerRef TextCharacterPropertiesContext::onCreateContext( sal_Int32 aEl
         // LOWA: 文字のソフトエッジ（半径）
         case A_TOKEN( softEdge ):
             if (getCurrentElement() == A_TOKEN( effectLst ))
-                mrTextCharacterProperties.moSoftEdgeRad = rAttribs.getInteger( XML_rad, 0 );
+                mrTextCharacterProperties.moSoftEdgeRad = lcl_lowaEffectLength( rAttribs, XML_rad );
             return nullptr;
         // LOWA: 文字の光彩（半径と色）
         case A_TOKEN( glow ):
             if (getCurrentElement() != A_TOKEN( effectLst ))
                 return nullptr;
-            mrTextCharacterProperties.moGlowRad = rAttribs.getInteger( XML_rad, 0 );
+            mrTextCharacterProperties.moGlowRad = lcl_lowaEffectLength( rAttribs, XML_rad );
             return new ColorContext(*this, mrTextCharacterProperties.maGlowColor);
         case A_TOKEN( highlight ):  // CT_Color
             return new ColorContext(*this, mrTextCharacterProperties.maHighlightColor);

@@ -2396,35 +2396,45 @@ bool PDFWriterImpl::emitLowaTextPatterns()
             const double fGap = fY1 - fY0;
             const vcl::lowa::TextPaint* pPaint = vcl::lowa::findTextPaint(rEmit.m_aMarker);
             const bool bWholeLine = pPaint && pPaint->mbWholeLine;
-            bool bGrown = true;
-            while (bGrown)
+            // the boxes that can join: same page, same paint (Word), overlapping the portion's
+            // height by half at least. Then two sweeps, sorted, instead of repeating passes over
+            // all boxes until nothing grows (which took cubic time with many boxes)
+            std::vector<std::pair<double, double>> aCandidates; // left, right
+            for (const auto& [nPage, rBox, aBoxColor] : m_aLowaTextBoxes)
             {
-                bGrown = false;
-                for (const auto& [nPage, rBox, aBoxColor] : m_aLowaTextBoxes)
-                {
-                    // Word: only the same run (same paint), the gradient spans the run's part
-                    // of the line; PowerPoint and Excel: the whole line
-                    if (nPage != rEmit.m_nPage
-                        || (!bWholeLine && aBoxColor.GetRGBColor() != rEmit.m_aMarker.GetRGBColor()))
-                        continue;
-                    const double fB0 = std::min(rBox.Top(), rBox.Bottom());
-                    const double fB1 = std::max(rBox.Top(), rBox.Bottom());
-                    const double fOverlap = std::min(fY1, fB1) - std::max(fY0, fB0);
-                    if (fOverlap <= 0 || fOverlap < 0.5 * std::min(fY1 - fY0, fB1 - fB0))
-                        continue;
-                    const double fL = std::min(rBox.Left(), rBox.Right());
-                    const double fR = std::max(rBox.Left(), rBox.Right());
-                    if (fL > fX1 + fGap || fR < fX0 - fGap)
-                        continue;
-                    if (fL < fX0 || fR > fX1)
-                    {
-                        fX0 = std::min(fX0, fL);
-                        fX1 = std::max(fX1, fR);
-                        bGrown = true;
-                    }
-                }
+                // Word: only the same run (same paint), the gradient spans the run's part
+                // of the line; PowerPoint and Excel: the whole line
+                if (nPage != rEmit.m_nPage
+                    || (!bWholeLine && aBoxColor.GetRGBColor() != rEmit.m_aMarker.GetRGBColor()))
+                    continue;
+                const double fB0 = std::min(rBox.Top(), rBox.Bottom());
+                const double fB1 = std::max(rBox.Top(), rBox.Bottom());
+                const double fOverlap = std::min(fY1, fB1) - std::max(fY0, fB0);
+                if (fOverlap <= 0 || fOverlap < 0.5 * std::min(fY1 - fY0, fB1 - fB0))
+                    continue;
+                aCandidates.emplace_back(std::min(rBox.Left(), rBox.Right()),
+                                         std::max(rBox.Left(), rBox.Right()));
             }
+            // to the right: by the left edges, a box that starts within the gap extends the range
+            std::sort(aCandidates.begin(), aCandidates.end());
+            for (const auto& [fL, fR] : aCandidates)
+                if (fL <= fX1 + fGap && fR > fX1)
+                    fX1 = fR;
+            // to the left: by the right edges, from the right
+            std::sort(aCandidates.begin(), aCandidates.end(),
+                      [](const auto& rA, const auto& rB) { return rA.second > rB.second; });
+            for (const auto& [fL, fR] : aCandidates)
+                if (fR >= fX0 - fGap && fL < fX0)
+                    fX0 = fL;
         }
+        // coordinates for appendFixedInt: finite and well inside sal_Int32 (a value cast to
+        // SAL_MIN_INT32 came out as a broken number token)
+        auto lclFix = [](double f) {
+            return sal_Int32(std::isfinite(f) ? std::clamp(f, -2.0e9, 2.0e9) : 0.0);
+        };
+        // the size of a picture's tile: XStep and YStep must not be 0
+        const sal_Int32 nTileW = std::max<sal_Int32>(lclFix(fX1 - fX0), 1);
+        const sal_Int32 nTileH = std::max<sal_Int32>(lclFix(fY1 - fY0), 1);
         OStringBuffer aObj(1024);
         if (rEmit.m_aFill.meKind == Kind::Gradient)
         {
@@ -2468,11 +2478,11 @@ bool PDFWriterImpl::emitLowaTextPatterns()
             if (rEmit.m_aFill.mbPath)
             {
                 aObj.append("/ShadingType 3/ColorSpace/DeviceRGB/Coords[");
-                const sal_Int32 nR = static_cast<sal_Int32>(std::hypot(fW, fH) / 2.0);
-                appendFixedInt(sal_Int32(fCX), aObj); aObj.append(' ');
-                appendFixedInt(sal_Int32(fCY), aObj); aObj.append(" 0 ");
-                appendFixedInt(sal_Int32(fCX), aObj); aObj.append(' ');
-                appendFixedInt(sal_Int32(fCY), aObj); aObj.append(' ');
+                const sal_Int32 nR = lclFix(std::hypot(fW, fH) / 2.0);
+                appendFixedInt(lclFix(fCX), aObj); aObj.append(' ');
+                appendFixedInt(lclFix(fCY), aObj); aObj.append(" 0 ");
+                appendFixedInt(lclFix(fCX), aObj); aObj.append(' ');
+                appendFixedInt(lclFix(fCY), aObj); aObj.append(' ');
                 appendFixedInt(nR, aObj);
             }
             else
@@ -2482,10 +2492,10 @@ bool PDFWriterImpl::emitLowaTextPatterns()
                 const double fDX = std::cos(fRad), fDY = -std::sin(fRad);
                 const double fLen = std::abs(fW * fDX) + std::abs(fH * fDY);
                 aObj.append("/ShadingType 2/ColorSpace/DeviceRGB/Coords[");
-                appendFixedInt(sal_Int32(fCX - fDX * fLen / 2.0), aObj); aObj.append(' ');
-                appendFixedInt(sal_Int32(fCY - fDY * fLen / 2.0), aObj); aObj.append(' ');
-                appendFixedInt(sal_Int32(fCX + fDX * fLen / 2.0), aObj); aObj.append(' ');
-                appendFixedInt(sal_Int32(fCY + fDY * fLen / 2.0), aObj);
+                appendFixedInt(lclFix(fCX - fDX * fLen / 2.0), aObj); aObj.append(' ');
+                appendFixedInt(lclFix(fCY - fDY * fLen / 2.0), aObj); aObj.append(' ');
+                appendFixedInt(lclFix(fCX + fDX * fLen / 2.0), aObj); aObj.append(' ');
+                appendFixedInt(lclFix(fCY + fDY * fLen / 2.0), aObj);
             }
             aObj.append("]/Extend[true true]/Function " + OString::number(nFunction) + " 0 R>>>>\nendobj\n\n");
             if (!updateObject(rEmit.m_nObject) || !writeBuffer(aObj))
@@ -2512,23 +2522,23 @@ bool PDFWriterImpl::emitLowaTextPatterns()
             // the picture stretched over the line, as one tile
             OStringBuffer aCell(128);
             aCell.append("q ");
-            appendFixedInt(sal_Int32(fX1 - fX0), aCell);
+            appendFixedInt(nTileW, aCell);
             aCell.append(" 0 0 ");
-            appendFixedInt(sal_Int32(fY1 - fY0), aCell);
+            appendFixedInt(nTileH, aCell);
             aCell.append(" 0 0 cm /Im" + OString::number(rEmit.m_nImageObject) + " Do Q\n");
             aObj.append(OString::number(rEmit.m_nObject)
                         + " 0 obj\n<</Type/Pattern/PatternType 1/PaintType 1/TilingType 1/BBox[0 0 ");
-            appendFixedInt(sal_Int32(fX1 - fX0), aObj);
+            appendFixedInt(nTileW, aObj);
             aObj.append(' ');
-            appendFixedInt(sal_Int32(fY1 - fY0), aObj);
+            appendFixedInt(nTileH, aObj);
             aObj.append("]/XStep ");
-            appendFixedInt(sal_Int32(fX1 - fX0), aObj);
+            appendFixedInt(nTileW, aObj);
             aObj.append("/YStep ");
-            appendFixedInt(sal_Int32(fY1 - fY0), aObj);
+            appendFixedInt(nTileH, aObj);
             aObj.append("/Matrix[1 0 0 1 ");
-            appendFixedInt(sal_Int32(fX0), aObj);
+            appendFixedInt(lclFix(fX0), aObj);
             aObj.append(' ');
-            appendFixedInt(sal_Int32(fY0), aObj);
+            appendFixedInt(lclFix(fY0), aObj);
             aObj.append("]/Resources<</XObject<</Im" + OString::number(rEmit.m_nImageObject) + " "
                         + OString::number(rEmit.m_nImageObject) + " 0 R>>>>/Length "
                         + OString::number(aCell.getLength()) + ">>\nstream\n");
@@ -2560,9 +2570,9 @@ bool PDFWriterImpl::emitLowaTextPatterns()
             aObj.append(OString::number(rEmit.m_nObject)
                         + " 0 obj\n<</Type/Pattern/PatternType 1/PaintType 1/TilingType 1"
                           "/BBox[0 0 8 8]/XStep 8/YStep 8/Matrix[0.75 0 0 0.75 ");
-            appendFixedInt(sal_Int32(fX0), aObj);
+            appendFixedInt(lclFix(fX0), aObj);
             aObj.append(' ');
-            appendFixedInt(sal_Int32(fY0), aObj);
+            appendFixedInt(lclFix(fY0), aObj);
             aObj.append("]/Resources<<>>/Length " + OString::number(aCell.getLength()) + ">>\nstream\n");
             if (!updateObject(rEmit.m_nObject) || !writeBuffer(aObj))
                 return false;
@@ -7260,7 +7270,8 @@ void PDFWriterImpl::drawLayout( SalLayout& rLayout, const OUString& rText, bool 
         if (pLowaPaint->mbOutline)
         {
             appendLowaTextFill(pLowaPaint->maOutline, aPaintRect, true, aLine);
-            appendDouble(pLowaPaint->mfOutlineWidth, aLine);
+            // not negative: a negative line width is not allowed in PDF
+            appendDouble(std::max(pLowaPaint->mfOutlineWidth, 0.0), aLine);
             aLine.append(" w 1 j\n");
             pLowaTextMode = bNoFill ? "1 Tr\n" : "2 Tr\n";
         }
